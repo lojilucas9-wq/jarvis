@@ -134,9 +134,11 @@ def etapa_descargar(t: Path, a):
 
     # Validación de falsas alarmas (~11 h) y una parte de las 2000 h de negativos ACAV100M.
     bajar(HF_FEATS + "validation_set_features.npy", t / "validacion_fp.npy")
-    acav = t / "acav.npy"
-    if not acav.exists():
-        url = HF_FEATS + "openwakeword_features_ACAV100M_2000_hrs_16bit.npy"
+    url = HF_FEATS + "openwakeword_features_ACAV100M_2000_hrs_16bit.npy"
+    for parte in range(a.acav_archivos):
+        acav = t / ("acav.npy" if parte == 0 else f"acav_{parte}.npy")
+        if acav.exists():
+            continue
         cab = rango(url, 0, 4096)
         bio = io.BytesIO(cab)
         ver = np.lib.format.read_magic(bio)
@@ -146,10 +148,12 @@ def etapa_descargar(t: Path, a):
         n = forma[0]
         fila = int(np.prod(forma[1:])) * dtype.itemsize
         trozos, por_trozo = a.acav_trozos, a.acav_filas
-        log("ACAV", forma, dtype, f"{trozos}x{por_trozo} filas")
+        log("ACAV", parte, forma, dtype, f"{trozos}x{por_trozo} filas")
         partes = []
+        hueco = (n - por_trozo) / max(1, trozos - 1)
         for k in range(trozos):
-            ini_f = int((n - por_trozo) * k / max(1, trozos - 1))
+            # El archivo 0 toma trozos repartidos por todo el conjunto; los siguientes, trozos desplazados.
+            ini_f = int(min(n - por_trozo, hueco * k + parte * hueco / a.acav_archivos))
             datos = rango(url, off + ini_f * fila, off + (ini_f + por_trozo) * fila)
             partes.append(np.frombuffer(datos, dtype=dtype).reshape((por_trozo,) + tuple(forma[1:])))
             log("ACAV trozo", k + 1, "de", trozos)
@@ -464,6 +468,34 @@ def falsas_por_hora(puntuaciones, umbral, refractario=25):
     return n / horas
 
 
+class Varios:
+    """Varios .npy abiertos sin cargarlos en memoria, vistos como un solo arreglo."""
+
+    def __init__(self, rutas):
+        self.partes = [np.load(r, mmap_mode="r") for r in rutas]
+        self.lim = np.cumsum([0] + [len(x) for x in self.partes])
+        self.shape = (int(self.lim[-1]),) + self.partes[0].shape[1:]
+
+    def __len__(self):
+        return self.shape[0]
+
+    def __getitem__(self, idx):
+        idx = np.asarray(idx)
+        orden = np.argsort(idx, kind="stable")
+        salida = np.empty((len(idx),) + self.shape[1:], dtype=self.partes[0].dtype)
+        cual = np.searchsorted(self.lim, idx[orden], side="right") - 1
+        for k, parte in enumerate(self.partes):
+            sel = orden[cual == k]
+            if len(sel):
+                salida[sel] = parte[idx[sel] - self.lim[k]]
+        return salida
+
+
+UMBRALES = sorted(set([round(float(x), 3) for x in np.arange(0.1, 0.95, 0.1)] +
+                      [float(1 / (1 + np.exp(-z))) for z in np.linspace(2.5, 16, 55)]))
+TABLA = [0.3, 0.5, 0.7, 0.9]
+
+
 def etapa_entrenar(t: Path, a):
     import torch
     from torch import nn
@@ -477,7 +509,7 @@ def etapa_entrenar(t: Path, a):
 
     pos_tr, pos_val = cargar("pos_tr"), cargar("pos_val")
     neg_tr, neg_val = cargar("neg_tr"), cargar("neg_val")
-    acav = np.load(t / "acav.npy", mmap_mode="r")
+    acav = Varios(sorted(t.glob("acav*.npy")))
     val_fp = np.load(t / "validacion_fp.npy").astype(np.float32)
     if val_fp.ndim == 2:  # secuencia continua de embeddings -> ventanas de 16
         from numpy.lib.stride_tricks import sliding_window_view
@@ -505,12 +537,17 @@ def etapa_entrenar(t: Path, a):
 
     def evaluar():
         sp, sn, sf = puntuar(pos_val), puntuar(neg_val), puntuar(val_fp)
+        # Cada grabación positiva aporta 3 ventanas seguidas; en el teléfono basta con que una pase el umbral.
+        spc = sp[: len(sp) // 3 * 3].reshape(-1, 3).max(1) if len(sp) >= 3 else sp
         r = {}
-        for u in (0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9):
-            r[u] = dict(acierto=float((sp >= u).mean()) if len(sp) else 0.0,
+        for u in UMBRALES:
+            r[u] = dict(acierto=float((spc >= u).mean()) if len(spc) else 0.0,
                         adversarios=float((sn >= u).mean()) if len(sn) else 0.0,
                         fp_hora=falsas_por_hora(sf, u))
-        return r
+        # Punto de trabajo: el umbral más bajo con a lo sumo `fp_objetivo` falsas alarmas por hora.
+        ok = [u for u in UMBRALES if r[u]["fp_hora"] <= a.fp_objetivo]
+        op = ok[0] if ok else UMBRALES[-1]
+        return r, op
 
     bce = nn.BCELoss(reduction="none")
     mejor, mejor_estado, historial = -1e9, None, []
@@ -540,41 +577,59 @@ def etapa_entrenar(t: Path, a):
         opt.step()
         sched.step()
         if paso % a.cada == 0 or paso == a.pasos:
-            r = evaluar()
-            # Objetivo: el mejor acierto con umbral 0,5 manteniendo menos de 0,5 falsas alarmas por hora.
-            puntaje = r[0.5]["acierto"] - 2 * max(0.0, r[0.5]["fp_hora"] - 0.5) - r[0.5]["adversarios"]
-            historial.append(dict(paso=paso, perdida=float(perdida), peso_neg=peso_neg, **{str(k): v for k, v in r.items()}))
-            log(f"paso {paso} pérdida {float(perdida):.4f} | u=0.5 acierto {r[0.5]['acierto']:.3f} "
-                f"advers {r[0.5]['adversarios']:.3f} fp/h {r[0.5]['fp_hora']:.2f} | "
-                f"u=0.8 acierto {r[0.8]['acierto']:.3f} fp/h {r[0.8]['fp_hora']:.2f}")
+            r, op = evaluar()
+            v = r[op]
+            puntaje = v["acierto"] - v["adversarios"]
+            historial.append(dict(paso=paso, perdida=float(perdida), peso_neg=peso_neg, umbral=op, en_umbral=v))
+            log(f"paso {paso} pérdida {float(perdida):.4f} | umbral {op} -> acierto {v['acierto']:.3f} "
+                f"advers {v['adversarios']:.3f} fp/h {v['fp_hora']:.2f} | u=0.5: acierto {r[0.5]['acierto']:.3f} "
+                f"fp/h {r[0.5]['fp_hora']:.2f}")
             if puntaje > mejor and paso >= a.pasos * 0.3:
                 mejor = puntaje
                 mejor_estado = {k: v.clone() for k, v in modelo.state_dict().items()}
     if mejor_estado is not None:
         modelo.load_state_dict(mejor_estado)
-    final = evaluar()
+    final, op = evaluar()
     modelo.eval()
 
     salida = t / "salida"
     salida.mkdir(exist_ok=True)
     onnx_path = salida / "jarvis_es.onnx"
-    torch.onnx.export(modelo, torch.zeros(1, 16, 96), str(onnx_path), input_names=["x"], output_names=["y"],
+    # El umbral elegido se integra en el modelo: una puntuación igual a `op` sale como 0,5 (el umbral de la app).
+    desplazamiento = math.log(op / (1 - op))
+
+    class ConUmbral(nn.Module):
+        def __init__(self, m):
+            super().__init__()
+            self.m = m
+
+        def forward(self, x):
+            return torch.sigmoid(self.m[:-1](x) - desplazamiento)
+
+    exportable = ConUmbral(modelo).eval()
+    torch.onnx.export(exportable, torch.zeros(1, 16, 96), str(onnx_path), input_names=["x"], output_names=["y"],
                       dynamic_axes={"x": {0: "lote"}, "y": {0: "lote"}}, opset_version=13, dynamo=False)
     import onnxruntime as ort
     s = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
     prueba = np.asarray(pos_val[:32] if len(pos_val) else pos_tr[:32], dtype=np.float32)
-    dif = np.abs(s.run(None, {"x": prueba})[0].ravel() - puntuar(prueba)).max()
+    with torch.no_grad():
+        ref = exportable(torch.from_numpy(prueba)).numpy().ravel()
+    dif = np.abs(s.run(None, {"x": prueba})[0].ravel() - ref).max()
     log("comprobación ONNX vs torch, diferencia máx:", dif)
     assert dif < 1e-4
 
-    metricas = dict(final={str(k): v for k, v in final.items()}, historial=historial,
+    metricas = dict(umbral_integrado=op, final={f"{k:.6g}": v for k, v in final.items()}, historial=historial,
                     datos=dict(pos_tr=len(pos_tr), pos_val=len(pos_val), neg_tr=len(neg_tr), neg_val=len(neg_val),
                                acav=int(acav.shape[0]), horas_fp=len(val_fp) * 0.08 / 3600),
                     parametros=vars(a) | {"trabajo": str(t)})
     (salida / "metricas.json").write_text(json.dumps(metricas, indent=1, ensure_ascii=False))
-    lineas = ["umbral | acierto (voces no vistas) | adversarios activados | falsas alarmas/hora"]
+    lineas = [f"Umbral integrado en el modelo: {op} (en la app equivale a 0,5)",
+              "umbral | acierto (voces no vistas) | adversarios activados | falsas alarmas/hora"]
     for u, v in final.items():
-        lineas.append(f"{u:.1f} | {v['acierto'] * 100:.1f} % | {v['adversarios'] * 100:.1f} % | {v['fp_hora']:.2f}")
+        if u not in TABLA and u != op:
+            continue
+        marca = "  <== elegido" if u == op else ""
+        lineas.append(f"{u:.6g} | {v['acierto'] * 100:.1f} % | {v['adversarios'] * 100:.1f} % | {v['fp_hora']:.2f}{marca}")
     (salida / "resumen.txt").write_text("\n".join(lineas) + "\n")
     print("\n".join(lineas))
 
@@ -586,15 +641,17 @@ def main():
     p.add_argument("--procesos", type=int, default=os.cpu_count() or 2)
     p.add_argument("--acav-trozos", type=int, default=6)
     p.add_argument("--acav-filas", type=int, default=80000)
+    p.add_argument("--acav-archivos", type=int, default=3)
     p.add_argument("--rondas", type=int, default=2)
-    p.add_argument("--fondos", type=int, default=3000)
-    p.add_argument("--pasos", type=int, default=30000)
+    p.add_argument("--fondos", type=int, default=30.0)
+    p.add_argument("--pasos", type=int, default=40000)
     p.add_argument("--lote", type=int, default=512)
     p.add_argument("--lr", type=float, default=1e-3)
-    p.add_argument("--ancho", type=int, default=32)
-    p.add_argument("--peso-neg", type=float, default=300.0)
+    p.add_argument("--ancho", type=int, default=96)
+    p.add_argument("--peso-neg", type=float, default=1000.0)
     p.add_argument("--cada", type=int, default=2500)
     p.add_argument("--mineria", type=int, default=1)
+    p.add_argument("--fp-objetivo", type=float, default=1.0)
     a = p.parse_args()
     t = Path(a.trabajo)
     t.mkdir(parents=True, exist_ok=True)
