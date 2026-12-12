@@ -54,6 +54,6 @@ dependencies {
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
     implementation("net.java.dev.jna:jna:5.18.1@aar")
     // IA en el dispositivo
-    implementation("com.google.ai.edge.litertlm:litertlm-android:latest.release")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.1")
     implementation("com.google.mlkit:genai-prompt:1.0.0")
 }
