@@ -178,8 +178,8 @@ class Prueba3Activity : Activity() {
         val min = (System.currentTimeMillis() - inicio) / 60000.0
         val db = if (nivelMax > 0) "%.0f".format(20 * kotlin.math.log10(nivelMax / 32768.0)) else "-inf"
         val txt = when (modo) {
-            "aciertos" -> Resultado aciertos (${nombreFuente()}, ${nombreModelo()}): $detecciones detecciones de 20 intentos (${"%.1f".format(min)} min, puntuación máx ${"%.2f".format(maxScore)}, volumen máx $db dBFS) | " + resumenPicos()
-            else -> Resultado TV (${nombreFuente()}, ${nombreModelo()}): $detecciones falsas alarmas en ${"%.1f".format(min)} min | " + resumenPicos()
+            "aciertos" -> "Resultado aciertos (${nombreFuente()}, ${nombreModelo()}): $detecciones detecciones de 20 intentos (${"%.1f".format(min)} min, puntuación máx ${"%.2f".format(maxScore)}, volumen máx $db dBFS) | " + resumenPicos()
+            else -> "Resultado TV (${nombreFuente()}, ${nombreModelo()}): $detecciones falsas alarmas en ${"%.1f".format(min)} min | " + resumenPicos()
         }
         Registro.anotar(this, id, txt)
         estado.text = txt
