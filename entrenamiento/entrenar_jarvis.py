@@ -36,23 +36,23 @@ HF_VOCES = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
 HF_FEATS = "https://huggingface.co/datasets/davidscripka/openwakeword_features/resolve/main/"
 OWW = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/"
 
-# voz: (idioma, muestras por hablante para positivos, adversarios, frases, máximo de hablantes)
+# voz: (idioma, muestras por hablante: positivos, adversarios, frases de fondo, palabras sueltas, frases al azar)
 VOCES = {
-    "es_AR-daniela-high": ("es", 300, 160, 50, None),
-    "es_ES-davefx-medium": ("es", 220, 120, 50, None),
-    "es_ES-sharvard-medium": ("es", 220, 120, 50, None),
-    "es_ES-carlfm-x_low": ("es", 180, 100, 40, None),
-    "es_ES-mls_10246-low": ("es", 180, 100, 40, None),
-    "es_ES-mls_9972-low": ("es", 180, 100, 40, None),
-    "es_MX-ald-medium": ("es", 220, 120, 50, None),
-    "es_MX-claude-high": ("es", 220, 120, 50, None),
-    "en_US-libritts_r-medium": ("en", 2, 1, 0.2, None),
-    "en_US-l2arctic-medium": ("en", 25, 10, 2, None),
-    "en_GB-vctk-medium": ("en", 6, 3, 1, None),
-    "en_GB-aru-medium": ("en", 12, 6, 2, None),
-    "en_GB-alan-medium": ("en", 40, 20, 5, None),
-    "en_GB-northern_english_male-medium": ("en", 40, 20, 5, None),
-    "en_US-ryan-high": ("en", 40, 20, 5, None),
+    "es_AR-daniela-high": ("es", 300, 160, 50, 700, 120),
+    "es_ES-davefx-medium": ("es", 220, 120, 50, 500, 100),
+    "es_ES-sharvard-medium": ("es", 220, 120, 50, 400, 80),
+    "es_ES-carlfm-x_low": ("es", 180, 100, 40, 400, 80),
+    "es_ES-mls_10246-low": ("es", 180, 100, 40, 400, 80),
+    "es_ES-mls_9972-low": ("es", 180, 100, 40, 400, 80),
+    "es_MX-ald-medium": ("es", 220, 120, 50, 500, 100),
+    "es_MX-claude-high": ("es", 220, 120, 50, 500, 100),
+    "en_US-libritts_r-medium": ("en", 2, 1, 0.2, 2, 0.3),
+    "en_US-l2arctic-medium": ("en", 25, 10, 2, 30, 4),
+    "en_GB-vctk-medium": ("en", 6, 3, 1, 8, 1),
+    "en_GB-aru-medium": ("en", 12, 6, 2, 15, 2),
+    "en_GB-alan-medium": ("en", 40, 20, 5, 60, 8),
+    "en_GB-northern_english_male-medium": ("en", 40, 20, 5, 60, 8),
+    "en_US-ryan-high": ("en", 40, 20, 5, 60, 8),
 }
 
 
@@ -183,12 +183,13 @@ def _trabajo_voz(args):
     PiperVoice, SynthesisConfig = _cargar_piper()
     voz = PiperVoice.load(str(t / "voces" / f"{clave}.onnx"))
     sr = voz.config.sample_rate
-    idioma, n_pos, n_adv, n_fra, _ = VOCES[clave]
+    idioma, n_pos, n_adv, n_fra, n_pal, n_azar = VOCES[clave]
     rng = random.Random(semilla)
     pos_txt = textos.POSITIVOS_ES if idioma == "es" else textos.POSITIVOS_EN
     adv_txt = textos.ADVERSARIOS_ES if idioma == "es" else textos.ADVERSARIOS_EN
     fra_txt = textos.FRASES_ES if idioma == "es" else textos.FRASES_EN
-    salida = {"pos": [], "adv": [], "fra": []}
+    salida = {"pos": [], "adv": [], "fra": [], "pal": []}
+    pal_txt = textos.palabras(idioma)
 
     def sintetizar(texto, hablante):
         cfg = SynthesisConfig(speaker_id=hablante, length_scale=rng.uniform(0.75, 1.35),
@@ -202,7 +203,7 @@ def _trabajo_voz(args):
             g = math.gcd(SR, sr)
             x = resample_poly(x, SR // g, sr // g)
         x = recortar(x)
-        if len(x) < 0.15 * SR or len(x) > 2.0 * SR and texto not in fra_txt:
+        if len(x) < 0.12 * SR or len(x) > 2.0 * SR and " " not in texto:
             return None
         return (np.clip(x, -1, 1) * 32767).astype(np.int16)
 
@@ -213,26 +214,33 @@ def _trabajo_voz(args):
 
     for h in hablantes:
         etiqueta = f"{clave}#{h if h is not None else 0}"
-        for tipo, n, lista in (("pos", n_pos, pos_txt), ("adv", n_adv, adv_txt), ("fra", n_fra, fra_txt)):
+        for tipo, n, lista in (("pos", n_pos, pos_txt), ("adv", n_adv, adv_txt), ("fra", n_fra, fra_txt),
+                               ("pal", n_pal, pal_txt)):
             for _ in range(cantidad(n)):
+                if not lista:
+                    break
                 x = sintetizar(rng.choice(lista), h)
                 if x is not None:
                     salida[tipo].append((etiqueta, x))
+        for _ in range(cantidad(n_azar)):  # frases sin sentido con palabras frecuentes
+            if not pal_txt:
+                break
+            x = sintetizar(" ".join(rng.choice(pal_txt) for _ in range(rng.randint(3, 8))), h)
+            if x is not None:
+                salida["fra"].append((etiqueta, x))
     return salida
 
 
 def etapa_generar(t: Path, a):
     trabajos = []
-    for clave, (_, _, _, _, maxh) in VOCES.items():
+    for clave in VOCES:
         cfg = json.loads((t / "voces" / f"{clave}.onnx.json").read_text())
         n = cfg.get("num_speakers", 1)
         hablantes = list(range(n)) if n > 1 else [None]
-        if maxh:
-            hablantes = hablantes[:maxh]
         paso = max(1, math.ceil(len(hablantes) / 8))
         for i in range(0, len(hablantes), paso):
             trabajos.append((clave, hablantes[i:i + paso], t, hash((clave, i)) & 0xFFFF))
-    todo = {"pos": [], "adv": [], "fra": []}
+    todo = {"pos": [], "adv": [], "fra": [], "pal": []}
     with Pool(a.procesos) as p:
         for k, r in enumerate(p.imap_unordered(_trabajo_voz, trabajos)):
             for tipo in todo:
@@ -389,6 +397,8 @@ def etapa_caracteristicas(t: Path, a):
                         agregar(destino, e[j - 15: j + 1][None])
                 else:
                     js = ventanas_fin(fin, w, (0, 1, 2) if tipo != "neg" else (-3, 0, 2, 5))
+                    if tipo == "neg":
+                        js = js + [int(j) for j in rng.integers(15, w, 2)]
                     for j in js:
                         agregar(destino, e[j - 15: j + 1][None])
             lote.clear(); info.clear()
@@ -429,6 +439,11 @@ def etapa_caracteristicas(t: Path, a):
     fra = np.load(t / "tts_fra.npy", allow_pickle=True)
     fra_et = json.loads((t / "tts_fra.json").read_text())
     procesar(fra, fra_et, 2, "neg")
+    if (t / "tts_pal.npy").exists():
+        pal = np.load(t / "tts_pal.npy", allow_pickle=True)
+        pal_et = json.loads((t / "tts_pal.json").read_text())
+        log("palabras sueltas TTS:", len(pal))
+        procesar(pal, pal_et, 1, "neg")
     procesar([None] * a.fondos, ["fondo"] * a.fondos, 1, "neg")
 
     for nombre, lista in grupos.items():
@@ -500,10 +515,19 @@ def etapa_entrenar(t: Path, a):
     bce = nn.BCELoss(reduction="none")
     mejor, mejor_estado, historial = -1e9, None, []
     nb_pos, nb_neg, nb_acav = a.lote // 4, a.lote // 4, a.lote // 2
+    dificiles = None  # negativos ACAV que el modelo puntúa alto (minería de ejemplos difíciles)
     for paso in range(1, a.pasos + 1):
+        if a.mineria and paso % 1000 == 0:
+            muestra = np.sort(rng.choice(len(acav), min(len(acav), 80000), replace=False))
+            sc = puntuar(acav[muestra])
+            dificiles = muestra[np.argsort(sc)[-4000:]]
         ip = rng.integers(0, len(pos_tr), nb_pos)
         ineg = rng.integers(0, len(neg_tr), nb_neg)
-        ia = np.sort(rng.integers(0, len(acav), nb_acav))
+        if dificiles is not None:
+            ia = np.sort(np.concatenate([rng.integers(0, len(acav), nb_acav // 2),
+                                         rng.choice(dificiles, nb_acav - nb_acav // 2)]))
+        else:
+            ia = np.sort(rng.integers(0, len(acav), nb_acav))
         x = np.concatenate([pos_tr[ip], neg_tr[ineg], acav[ia]]).astype(np.float32)
         y = np.concatenate([np.ones(nb_pos), np.zeros(nb_neg + nb_acav)]).astype(np.float32)
         x += rng.normal(0, 0.02, x.shape).astype(np.float32) * (rng.random() < 0.5)
@@ -568,8 +592,9 @@ def main():
     p.add_argument("--lote", type=int, default=512)
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--ancho", type=int, default=32)
-    p.add_argument("--peso-neg", type=float, default=30.0)
+    p.add_argument("--peso-neg", type=float, default=300.0)
     p.add_argument("--cada", type=int, default=2500)
+    p.add_argument("--mineria", type=int, default=1)
     a = p.parse_args()
     t = Path(a.trabajo)
     t.mkdir(parents=True, exist_ok=True)

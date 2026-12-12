@@ -3,3 +3,4 @@ scipy
 onnx
 onnxruntime==1.22.0
 piper-tts==1.9.1
+wordfreq

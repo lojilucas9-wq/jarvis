@@ -45,3 +45,13 @@ FRASES_EN = [
     "The meeting has been moved to Thursday.", "Can you pass me the remote?", "This recipe needs flour and two eggs.",
     "The match ended in a draw.", "Turn left at the next intersection.", "I'll call you back in five minutes.",
 ]
+
+
+def palabras(idioma, n=5000):
+    """Palabras frecuentes (paquete wordfreq) como negativos: enseñan que «fin de palabra» no es «Jarvis»."""
+    try:
+        from wordfreq import top_n_list
+    except ImportError:
+        return []
+    lista = [w for w in top_n_list(idioma, n + 500) if w.isalpha() and len(w) >= 2 and "arvi" not in w]
+    return lista[:n]
