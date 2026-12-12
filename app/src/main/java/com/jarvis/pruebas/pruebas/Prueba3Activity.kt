@@ -20,6 +20,7 @@ class Prueba3Activity : Activity() {
     private var detecciones = 0
     private var inicio = 0L
     @Volatile private var maxScore = 0f
+    @Volatile private var actual = 0f
     private lateinit var estado: TextView
     private val ui = Handler(Looper.getMainLooper())
     private val pitido = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80)
@@ -34,8 +35,12 @@ class Prueba3Activity : Activity() {
             "Di «Hey Jarvis». Si esta prueba sale razonable, después entrenaremos uno para «JARVIS» a secas.",
             negrita = true)
 
+        p.boton("0. Autodiagnóstico (el teléfono dice «Hey Jarvis» sin usar el micrófono)") { autodiagnostico() }
+        p.texto("Empieza por aquí. Tarda unos 20 segundos. Si alguna puntuación de «Hey Jarvis» supera 0,50, el detector funciona.")
         p.boton("A. Ronda de aciertos: di «Hey Jarvis» 20 veces") { empezar("aciertos") }
-        p.texto("Hazlo a varias distancias: 7 veces cerca, 7 a un metro y 6 a tres metros, con pausas de 3 segundos.")
+        p.texto("Hazlo a varias distancias: 7 veces cerca, 7 a un metro y 6 a tres metros, con pausas de 3 segundos. " +
+            "Pronúncialo en inglés («jei yárvis») y NO pulses «Terminar» hasta haberlo dicho las 20 veces. " +
+            "Mira el medidor: debería subir al decirlo.")
         p.boton("B. Falsas alarmas: 60 minutos con la TV encendida, sin decirlo") { empezar("tv") }
         p.boton("Terminar y anotar resultado") { terminar() }
         estado = p.texto("", tam = 18f, negrita = true)
@@ -55,7 +60,7 @@ class Prueba3Activity : Activity() {
                 pitido.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
                 ui.post { refrescar() }
             },
-            alBloque = { s -> if (s > maxScore) maxScore = s },
+            alBloque = { s -> actual = s; if (s > maxScore) maxScore = s },
         ).also { it.iniciar() }
         Registro.anotar(this, id, "Inicio modo $m")
         tick()
@@ -71,9 +76,34 @@ class Prueba3Activity : Activity() {
     private fun refrescar() {
         val seg = (System.currentTimeMillis() - inicio) / 1000
         estado.text = when (modo) {
-            "aciertos" -> "Detecciones: $detecciones de 20\nTiempo: ${seg}s"
-            "tv" -> "Falsas alarmas: $detecciones\nTiempo: ${seg / 60} min ${seg % 60} s de 60 min"
+            "aciertos" -> "Detecciones: $detecciones de 20\nTiempo: ${seg}s\n${medidor()}"
+            "tv" -> "Falsas alarmas: $detecciones\nTiempo: ${seg / 60} min ${seg % 60} s de 60 min\n${medidor()}"
             else -> ""
+        }
+    }
+
+    private fun medidor(): String {
+        val n = (actual * 20).toInt().coerceIn(0, 20)
+        return "Medidor: [" + "█".repeat(n) + "·".repeat(20 - n) + "] ${"%.2f".format(actual)}  (máx ${"%.2f".format(maxScore)})"
+    }
+
+    private fun autodiagnostico() {
+        terminar(anotar = false)
+        estado.text = "Preparando autodiagnóstico…"
+        kotlin.concurrent.thread {
+            try {
+                val res = Autodiagnostico.ejecutar(this) { t -> runOnUiThread { estado.text = t } }
+                val txt = res.joinToString("\n") { (f, v, m) -> "«$f» (velocidad $v): ${"%.2f".format(m)}" }
+                val ok = res.filter { it.first.contains("Hey") }.any { it.third >= 0.5f }
+                Registro.anotar(this, id, "Autodiagnóstico: " + txt.replace("\n", " | ") + " | detector " + if (ok) "OK" else "SIN DETECCIÓN")
+                runOnUiThread {
+                    estado.text = "Autodiagnóstico:\n$txt\n\n" + if (ok) "El detector funciona. Ahora haz la ronda A con tu voz."
+                        else "El detector no reconoce ni la voz del teléfono: probablemente es un fallo de mi código. Envíame los resultados."
+                }
+            } catch (e: Exception) {
+                Registro.anotar(this, id, "Autodiagnóstico ERROR: ${e.message}")
+                runOnUiThread { estado.text = "Error en el autodiagnóstico: ${e.message}" }
+            }
         }
     }
 

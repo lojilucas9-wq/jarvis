@@ -28,6 +28,7 @@ class Prueba4Activity : Activity() {
     private var voskModelo: Model? = null
     private lateinit var salida: TextView
     private var idioma = "es-ES"
+    private val descargando = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val urlVosk = "https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip"
     private val dirVosk get() = File(filesDir, "vosk")
@@ -143,6 +144,7 @@ class Prueba4Activity : Activity() {
 
     private fun descargarVosk() {
         if (modeloVosk.exists()) { mostrar("El modelo Vosk ya está descargado."); return }
+        if (!descargando.compareAndSet(false, true)) { mostrar("La descarga ya está en marcha, espera."); return }
         thread {
             try {
                 dirVosk.mkdirs()
@@ -156,7 +158,7 @@ class Prueba4Activity : Activity() {
             } catch (e: Exception) {
                 Registro.anotar(this, id, "ERROR descargando Vosk: ${e.message}")
                 mostrar("Error descargando Vosk: ${e.message}")
-            }
+            } finally { descargando.set(false) }
         }
     }
 

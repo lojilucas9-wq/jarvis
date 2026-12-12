@@ -47,6 +47,7 @@ object Descargas {
                 progreso(leidos, total)
             }
         }
+        if (destino.exists()) destino.delete()
         if (!tmp.renameTo(destino)) throw RuntimeException("No se pudo guardar ${destino.name}")
     }
 

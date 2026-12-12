@@ -27,6 +27,7 @@ class Prueba6Activity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var salida: TextView
     private val dirModelos get() = File(filesDir, "modelos").apply { mkdirs() }
+    private val ocupado = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val preguntas = listOf(
         "¿Cuál es la capital de Argentina?",
@@ -138,6 +139,7 @@ class Prueba6Activity : Activity() {
     }
 
     private fun gemmaDescargar(repo: String) = scope.launch(Dispatchers.IO) {
+        if (!ocupado.compareAndSet(false, true)) { mostrar("Ya hay una descarga o prueba en marcha, espera."); return@launch }
         try {
             if (archivoModelo(repo) != null) { mostrar("Ya está descargado."); return@launch }
             mostrar("Buscando el archivo del modelo…")
@@ -159,12 +161,13 @@ class Prueba6Activity : Activity() {
         } catch (e: Exception) {
             Registro.anotar(this@Prueba6Activity, id, "ERROR descarga $repo: ${e.message}")
             mostrar("Error en la descarga: ${e.message}")
-        }
+        } finally { ocupado.set(false) }
     }
 
     private fun gemmaPreguntas(repo: String, gpu: Boolean) = scope.launch {
         val f = archivoModelo(repo)
         if (f == null) { mostrar("Primero descarga el modelo."); return@launch }
+        if (!ocupado.compareAndSet(false, true)) { mostrar("Ya hay una descarga o prueba en marcha, espera."); return@launch }
         val nombre = "${f.name} (${if (gpu) "GPU" else "CPU"})"
         val sb = StringBuilder()
         try {
@@ -195,7 +198,7 @@ class Prueba6Activity : Activity() {
         } catch (e: Throwable) {
             Registro.anotar(this@Prueba6Activity, id, "ERROR $nombre: ${e.javaClass.simpleName}: ${e.message}")
             mostrar("Error con $nombre: ${e.message}\n\n$sb")
-        }
+        } finally { ocupado.set(false) }
     }
 
     override fun onDestroy() {
