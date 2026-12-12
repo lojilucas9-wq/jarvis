@@ -6,6 +6,9 @@ on:
       pasos:
         description: "Pasos de entrenamiento"
         default: "30000"
+      publicar_datos:
+        description: "Publicar también las características (si/no)"
+        default: "no"
   push:
     branches: [main]
     paths: ["entrenamiento/**", ".github/workflows/entrenar.yml"]
@@ -53,6 +56,16 @@ jobs:
 
       - name: Entrenar
         run: python entrenamiento/entrenar_jarvis.py entrenar --trabajo trabajo --pasos "${{ github.event.inputs.pasos || '30000' }}"
+
+      - name: Publicar datos de entrenamiento
+        if: github.event.inputs.publicar_datos == 'si'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd trabajo
+          gh release create "datos-jarvis-${GITHUB_RUN_NUMBER}" feat_*.npy acav.npy validacion_fp.npy \
+            --title "Datos de entrenamiento ${GITHUB_RUN_NUMBER}" --prerelease \
+            --notes "Características openWakeWord. acav.npy y validacion_fp.npy proceden de davidscripka/openwakeword_features (CC BY-NC-SA 4.0); feat_* se calcularon con voces de Piper y ruidos ESC-50 (CC BY-NC)."
 
       - name: Publicar modelo
         env:

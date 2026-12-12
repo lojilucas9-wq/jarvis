@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
 object Autodiagnostico {
 
     /** Devuelve una lista de (frase, velocidad, puntuación máxima). Llamar fuera del hilo principal. */
-    fun ejecutar(ctx: Context, informar: (String) -> Unit): List<Triple<String, Float, Float>> {
+    fun ejecutar(ctx: Context, modelo: String = DetectorPalabra.MODELO_HEY, informar: (String) -> Unit): List<Triple<String, Float, Float>> {
         val listo = CountDownLatch(1)
         var estado = TextToSpeech.ERROR
         val tts = TextToSpeech(ctx) { s -> estado = s; listo.countDown() }
@@ -39,7 +39,7 @@ object Autodiagnostico {
                 val wav = File(ctx.cacheDir, "auto_$i.wav")
                 sintetizar(tts, frase, wav)
                 val audio = leerWav16k(wav)
-                val max = puntuar(ctx, audio)
+                val max = puntuar(ctx, audio, modelo)
                 res.add(Triple(frase, vel, max))
                 wav.delete()
             }
@@ -99,11 +99,11 @@ object Autodiagnostico {
         }
     }
 
-    private fun puntuar(ctx: Context, voz: ShortArray): Float {
+    private fun puntuar(ctx: Context, voz: ShortArray, modelo: String): Float {
         val silencio = ShortArray(16000)
         val audio = silencio + voz + silencio + silencio
         var max = 0f
-        DetectorPalabra(ctx).use { det ->
+        DetectorPalabra(ctx, modelo).use { det ->
             var i = 0
             while (i + DetectorPalabra.BLOQUE <= audio.size) {
                 val s = det.procesar(audio.copyOfRange(i, i + DetectorPalabra.BLOQUE))

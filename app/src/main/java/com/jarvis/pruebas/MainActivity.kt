@@ -9,6 +9,7 @@ import com.jarvis.pruebas.pruebas.Prueba3Activity
 import com.jarvis.pruebas.pruebas.Prueba4Activity
 import com.jarvis.pruebas.pruebas.Prueba6Activity
 import com.jarvis.pruebas.pruebas.Prueba9Activity
+import com.jarvis.pruebas.pruebas.GrabarMuestrasActivity
 import com.jarvis.pruebas.util.Pantalla
 import com.jarvis.pruebas.util.Registro
 
@@ -26,6 +27,7 @@ class MainActivity : Activity() {
         p.boton("Prueba 2 · JARVIS como asistente predeterminado") { abrir(Prueba2Activity::class.java) }
         p.boton("Prueba 4 · Voz a texto en español sin Internet") { abrir(Prueba4Activity::class.java) }
         p.boton("Prueba 3 · Precisión de la palabra clave") { abrir(Prueba3Activity::class.java) }
+        p.boton("Prueba 3 (opcional) · Grabar mis muestras de «Jarvis»") { abrir(GrabarMuestrasActivity::class.java) }
         p.boton("Prueba 1 · Escucha con pantalla apagada") { abrir(Prueba1Activity::class.java) }
         p.boton("Prueba 6 · IA dentro del teléfono") { abrir(Prueba6Activity::class.java) }
 

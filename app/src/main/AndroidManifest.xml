@@ -42,6 +42,7 @@
         <activity android:name=".pruebas.Prueba2Activity" android:exported="false" />
         <activity android:name=".pruebas.Prueba4Activity" android:exported="false" />
         <activity android:name=".pruebas.Prueba3Activity" android:exported="false" />
+        <activity android:name=".pruebas.GrabarMuestrasActivity" android:exported="false" />
         <activity android:name=".pruebas.Prueba1Activity" android:exported="false" />
         <activity android:name=".pruebas.Prueba6Activity" android:exported="false" />
 

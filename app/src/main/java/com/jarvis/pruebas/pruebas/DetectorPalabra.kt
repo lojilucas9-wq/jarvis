@@ -16,12 +16,12 @@ import kotlin.concurrent.thread
  * Procesa audio de 16 kHz en bloques de 80 ms (1280 muestras) totalmente en el teléfono.
  * El audio se descarta tras analizarlo: no se graba ni se envía.
  */
-class DetectorPalabra(ctx: Context) : AutoCloseable {
+class DetectorPalabra(ctx: Context, modelo: String = MODELO_HEY) : AutoCloseable {
     private val env = OrtEnvironment.getEnvironment()
     private val opciones = OrtSession.SessionOptions().apply { setIntraOpNumThreads(1); setInterOpNumThreads(1) }
     private val mel = env.createSession(ctx.assets.open("oww/melspectrogram.onnx").readBytes(), opciones)
     private val emb = env.createSession(ctx.assets.open("oww/embedding_model.onnx").readBytes(), opciones)
-    private val wake = env.createSession(ctx.assets.open("oww/hey_jarvis_v0.1.onnx").readBytes(), opciones)
+    private val wake = env.createSession(ctx.assets.open("oww/$modelo").readBytes(), opciones)
     private val melIn = mel.inputNames.first()
     private val embIn = emb.inputNames.first()
     private val wakeIn = wake.inputNames.first()
@@ -75,7 +75,12 @@ class DetectorPalabra(ctx: Context) : AutoCloseable {
         mel.close(); emb.close(); wake.close(); opciones.close()
     }
 
-    companion object { const val BLOQUE = 1280 }
+    companion object {
+        const val BLOQUE = 1280
+        const val MODELO_HEY = "hey_jarvis_v0.1.onnx"
+        const val MODELO_PROPIO = "jarvis_es.onnx"
+        fun hayPropio(ctx: Context) = ctx.assets.list("oww")?.contains(MODELO_PROPIO) == true
+    }
 }
 
 /** Captura el micrófono y pasa cada bloque al detector, en un hilo propio. */
@@ -85,6 +90,7 @@ class Escucha(
     private val alDetectar: (Float) -> Unit,
     private val alBloque: (Float, Int) -> Unit = { _, _ -> },
     private val fuente: Int = MediaRecorder.AudioSource.VOICE_RECOGNITION,
+    private val modelo: String = DetectorPalabra.MODELO_HEY,
 ) {
     @Volatile private var activa = false
     @Volatile var bloques = 0L
@@ -95,7 +101,7 @@ class Escucha(
         if (activa) return
         activa = true
         thread(name = "escucha-jarvis") {
-            val detector = DetectorPalabra(ctx)
+            val detector = DetectorPalabra(ctx, modelo)
             val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val rec = AudioRecord(fuente, 16000,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, DetectorPalabra.BLOQUE * 4))

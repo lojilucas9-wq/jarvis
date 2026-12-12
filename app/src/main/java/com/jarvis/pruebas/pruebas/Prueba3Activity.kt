@@ -28,6 +28,8 @@ class Prueba3Activity : Activity() {
     private var epMax = 0f
     private var epBajos = 0
     private var micNormal = false
+    private var propio = false
+    private lateinit var botonModelo: android.widget.Button
     private lateinit var botonFuente: android.widget.Button
     private lateinit var estado: TextView
     private val ui = Handler(Looper.getMainLooper())
@@ -39,14 +41,18 @@ class Prueba3Activity : Activity() {
         val p = Pantalla(this, "Prueba 3 · Precisión de la palabra clave")
         p.texto("Qué hace: escucha con el micrófono y cuenta cuántas veces detecta la palabra clave. " +
             "Todo se procesa en el teléfono; el audio no se guarda.")
-        p.texto("Importante: de momento solo existe un modelo gratuito para «Hey Jarvis» (entrenado en inglés). " +
-            "Di «Hey Jarvis». Si esta prueba sale razonable, después entrenaremos uno para «JARVIS» a secas.",
-            negrita = true)
+        propio = DetectorPalabra.hayPropio(this)
+        p.texto(if (propio) "Esta versión trae un detector propio, entrenado para «Jarvis» a secas con acento en español. " +
+            "Di solo «Jarvis», como lo dirías normalmente. Con el botón de abajo puedes volver al modelo en inglés «Hey Jarvis»."
+            else "Esta versión solo trae el modelo en inglés «Hey Jarvis».", negrita = true)
+        botonModelo = p.boton("") { cambiarModelo() }
+        botonModelo.isEnabled = DetectorPalabra.hayPropio(this)
+        textoModelo()
 
         p.boton("0. Autodiagnóstico (el teléfono dice «Hey Jarvis» sin usar el micrófono)") { autodiagnostico() }
         p.texto("Empieza por aquí. Tarda unos 20 segundos. Si alguna puntuación de «Hey Jarvis» supera 0,50, el detector funciona.")
-        p.boton("A. Ronda de aciertos: di «Hey Jarvis» 20 veces") { empezar("aciertos") }
-        p.texto("Di «Hey Jarvis» 10 veces a medio metro y 10 veces a unos dos metros, con voz normal. " +
+        p.boton("A. Ronda de aciertos: di la palabra 20 veces") { empezar("aciertos") }
+        p.texto("Di la palabra («Jarvis» o «Hey Jarvis», según el modelo) 10 veces a medio metro y 10 veces a unos dos metros, con voz normal. " +
             "Entre una y otra espera a que el medidor vuelva a cero (unos 4 segundos). " +
             "Al terminar pulsa «Terminar y anotar resultado». Ahora se anota la puntuación de cada intento, " +
             "así sabremos qué umbral te sirve sin repetir la prueba.")
@@ -73,10 +79,24 @@ class Prueba3Activity : Activity() {
                 ui.post { refrescar() }
             },
             alBloque = { s, nivel -> bloque(s, nivel) },
+            modelo = modeloActual(),
             fuente = if (micNormal) MediaRecorder.AudioSource.MIC else MediaRecorder.AudioSource.VOICE_RECOGNITION,
         ).also { it.iniciar() }
-        Registro.anotar(this, id, "Inicio modo $m (${nombreFuente()})")
+        Registro.anotar(this, id, "Inicio modo $m (${nombreFuente()}, ${nombreModelo()})")
         tick()
+    }
+
+    private fun modeloActual() = if (propio) DetectorPalabra.MODELO_PROPIO else DetectorPalabra.MODELO_HEY
+    private fun nombreModelo() = if (propio) "modelo propio «Jarvis»" else "modelo «Hey Jarvis»"
+
+    private fun textoModelo() {
+        botonModelo.text = "Modelo: " + nombreModelo() + if (DetectorPalabra.hayPropio(this)) " (pulsa para cambiar)" else ""
+    }
+
+    private fun cambiarModelo() {
+        terminar()
+        propio = !propio
+        textoModelo()
     }
 
     private fun nombreFuente() = if (micNormal) "micrófono normal" else "micrófono de reconocimiento de voz"
@@ -135,10 +155,10 @@ class Prueba3Activity : Activity() {
         estado.text = "Preparando autodiagnóstico…"
         kotlin.concurrent.thread {
             try {
-                val res = Autodiagnostico.ejecutar(this) { t -> runOnUiThread { estado.text = t } }
+                val res = Autodiagnostico.ejecutar(this, modeloActual()) { t -> runOnUiThread { estado.text = t } }
                 val txt = res.joinToString("\n") { (f, v, m) -> "«$f» (velocidad $v): ${"%.2f".format(m)}" }
-                val ok = res.filter { it.first.contains("Hey") }.any { it.third >= 0.5f }
-                Registro.anotar(this, id, "Autodiagnóstico: " + txt.replace("\n", " | ") + " | detector " + if (ok) "OK" else "SIN DETECCIÓN")
+                val ok = res.filter { it.first.contains("Jarvis") }.any { it.third >= 0.5f }
+                Registro.anotar(this, id, "Autodiagnóstico (${nombreModelo()}): " + txt.replace("\n", " | ") + " | detector " + if (ok) "OK" else "SIN DETECCIÓN")
                 runOnUiThread {
                     estado.text = "Autodiagnóstico:\n$txt\n\n" + if (ok) "El detector funciona. Ahora haz la ronda A con tu voz."
                         else "El detector no reconoce ni la voz del teléfono: probablemente es un fallo de mi código. Envíame los resultados."
@@ -158,8 +178,8 @@ class Prueba3Activity : Activity() {
         val min = (System.currentTimeMillis() - inicio) / 60000.0
         val db = if (nivelMax > 0) "%.0f".format(20 * kotlin.math.log10(nivelMax / 32768.0)) else "-inf"
         val txt = when (modo) {
-            "aciertos" -> "Resultado aciertos (${nombreFuente()}): $detecciones detecciones de 20 intentos (${"%.1f".format(min)} min, puntuación máx ${"%.2f".format(maxScore)}, volumen máx $db dBFS) | " + resumenPicos()
-            else -> "Resultado TV (${nombreFuente()}): $detecciones falsas alarmas en ${"%.1f".format(min)} min | " + resumenPicos()
+            "aciertos" -> Resultado aciertos (${nombreFuente()}, ${nombreModelo()}): $detecciones detecciones de 20 intentos (${"%.1f".format(min)} min, puntuación máx ${"%.2f".format(maxScore)}, volumen máx $db dBFS) | " + resumenPicos()
+            else -> Resultado TV (${nombreFuente()}, ${nombreModelo()}): $detecciones falsas alarmas en ${"%.1f".format(min)} min | " + resumenPicos()
         }
         Registro.anotar(this, id, txt)
         estado.text = txt

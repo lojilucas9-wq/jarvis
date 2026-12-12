@@ -3,6 +3,7 @@ name: Compilar APK de pruebas
 on:
   push:
     branches: [main]
+    paths-ignore: ["entrenamiento/**", ".github/workflows/entrenar.yml", "docs/**", "*.md"]
   workflow_dispatch:
 
 permissions:
@@ -22,12 +23,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Descargar modelos de palabra clave (openWakeWord)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p app/src/main/assets/oww
           for f in melspectrogram.onnx embedding_model.onnx hey_jarvis_v0.1.onnx; do
             curl -fsSL -o app/src/main/assets/oww/$f \
               https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/$f
           done
+          # Modelo propio «Jarvis», si ya hay alguno publicado por el flujo de entrenamiento.
+          tag=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=50" --jq '[.[] | select(.tag_name | startswith("modelo-jarvis-"))][0].tag_name // empty')
+          if [ -n "$tag" ]; then
+            gh release download "$tag" -R "$GITHUB_REPOSITORY" -p jarvis_es.onnx -D app/src/main/assets/oww
+            echo "Modelo propio: $tag"
+          fi
           ls -la app/src/main/assets/oww
 
       - name: Preparar clave de firma (si existe)
@@ -63,5 +72,5 @@ jobs:
         run: |
           gh release create "pruebas-${GITHUB_RUN_NUMBER}" salida/*.apk \
             --title "JARVIS Pruebas ${GITHUB_RUN_NUMBER}" \
-            --notes "APK de pruebas del bloque 1 (pruebas 9, 2, 4, 3, 1, 6). Commit ${GITHUB_SHA::7}." \
+            --notes "APK de pruebas (bloque 1). Commit ${GITHUB_SHA::7}." \
             --prerelease
