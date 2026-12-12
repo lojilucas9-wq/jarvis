@@ -643,7 +643,7 @@ def main():
     p.add_argument("--acav-filas", type=int, default=80000)
     p.add_argument("--acav-archivos", type=int, default=3)
     p.add_argument("--rondas", type=int, default=2)
-    p.add_argument("--fondos", type=int, default=30.0)
+    p.add_argument("--fondos", type=int, default=3000)
     p.add_argument("--pasos", type=int, default=40000)
     p.add_argument("--lote", type=int, default=512)
     p.add_argument("--lr", type=float, default=1e-3)
