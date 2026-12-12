@@ -1,0 +1,73 @@
+name: Entrenar modelo «Jarvis»
+
+on:
+  workflow_dispatch:
+    inputs:
+      pasos:
+        description: "Pasos de entrenamiento"
+        default: "30000"
+  push:
+    branches: [main]
+    paths: ["entrenamiento/**", ".github/workflows/entrenar.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  entrenar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias
+        run: |
+          pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r entrenamiento/requirements.txt
+
+      - name: Recuperar descargas anteriores
+        uses: actions/cache@v4
+        with:
+          path: |
+            trabajo/voces
+            trabajo/oww
+            trabajo/ruidos.npy
+            trabajo/acav.npy
+            trabajo/validacion_fp.npy
+          key: descargas-v1-${{ hashFiles('entrenamiento/entrenar_jarvis.py') }}
+          restore-keys: descargas-v1-
+
+      - name: Descargar datos
+        run: python entrenamiento/entrenar_jarvis.py descargar --trabajo trabajo
+
+      - name: Generar voces sintéticas
+        run: python entrenamiento/entrenar_jarvis.py generar --trabajo trabajo
+
+      - name: Calcular características
+        run: python entrenamiento/entrenar_jarvis.py caracteristicas --trabajo trabajo
+
+      - name: Entrenar
+        run: python entrenamiento/entrenar_jarvis.py entrenar --trabajo trabajo --pasos "${{ github.event.inputs.pasos || '30000' }}"
+
+      - name: Publicar modelo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat trabajo/salida/resumen.txt
+          {
+            echo "Modelo de palabra clave «Jarvis» (openWakeWord, entrada [1,16,96]). Commit ${GITHUB_SHA::7}."
+            echo
+            echo '```'
+            cat trabajo/salida/resumen.txt
+            echo '```'
+            echo
+            echo "Licencia: CC BY-NC-SA 4.0 (por los datos de entrenamiento de openWakeWord). Uso personal."
+          } > notas.md
+          gh release create "modelo-jarvis-${GITHUB_RUN_NUMBER}" trabajo/salida/jarvis_es.onnx \
+            trabajo/salida/metricas.json trabajo/salida/resumen.txt \
+            --title "Modelo Jarvis ${GITHUB_RUN_NUMBER}" --notes-file notas.md --prerelease
