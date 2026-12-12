@@ -83,7 +83,8 @@ class Escucha(
     private val ctx: Context,
     private val umbral: Float = 0.5f,
     private val alDetectar: (Float) -> Unit,
-    private val alBloque: (Float) -> Unit = {},
+    private val alBloque: (Float, Int) -> Unit = { _, _ -> },
+    private val fuente: Int = MediaRecorder.AudioSource.VOICE_RECOGNITION,
 ) {
     @Volatile private var activa = false
     @Volatile var bloques = 0L
@@ -96,7 +97,7 @@ class Escucha(
         thread(name = "escucha-jarvis") {
             val detector = DetectorPalabra(ctx)
             val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
+            val rec = AudioRecord(fuente, 16000,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, DetectorPalabra.BLOQUE * 4))
             val buf = ShortArray(DetectorPalabra.BLOQUE)
             var ultima = 0L
@@ -112,7 +113,9 @@ class Escucha(
                     if (leidos < buf.size) continue
                     bloques++
                     val s = detector.procesar(buf)
-                    alBloque(s)
+                    var pico = 0
+                    for (v in buf) { val a = kotlin.math.abs(v.toInt()); if (a > pico) pico = a }
+                    alBloque(s, pico)
                     val ahora = System.currentTimeMillis()
                     if (s >= umbral && ahora - ultima > 2000) {
                         ultima = ahora

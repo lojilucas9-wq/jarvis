@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.media.MediaRecorder
 import android.media.ToneGenerator
 import android.os.Bundle
 import android.os.Handler
@@ -21,6 +22,13 @@ class Prueba3Activity : Activity() {
     private var inicio = 0L
     @Volatile private var maxScore = 0f
     @Volatile private var actual = 0f
+    @Volatile private var nivelMax = 0
+    // Picos por intento: cada vez que la puntuación sube de 0,05 y vuelve a bajar se guarda su máximo.
+    private val picos = java.util.Collections.synchronizedList(mutableListOf<Float>())
+    private var epMax = 0f
+    private var epBajos = 0
+    private var micNormal = false
+    private lateinit var botonFuente: android.widget.Button
     private lateinit var estado: TextView
     private val ui = Handler(Looper.getMainLooper())
     private val pitido = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80)
@@ -38,9 +46,12 @@ class Prueba3Activity : Activity() {
         p.boton("0. Autodiagnóstico (el teléfono dice «Hey Jarvis» sin usar el micrófono)") { autodiagnostico() }
         p.texto("Empieza por aquí. Tarda unos 20 segundos. Si alguna puntuación de «Hey Jarvis» supera 0,50, el detector funciona.")
         p.boton("A. Ronda de aciertos: di «Hey Jarvis» 20 veces") { empezar("aciertos") }
-        p.texto("Hazlo a varias distancias: 7 veces cerca, 7 a un metro y 6 a tres metros, con pausas de 3 segundos. " +
-            "Pronúncialo en inglés («jei yárvis») y NO pulses «Terminar» hasta haberlo dicho las 20 veces. " +
-            "Mira el medidor: debería subir al decirlo.")
+        p.texto("Di «Hey Jarvis» 10 veces a medio metro y 10 veces a unos dos metros, con voz normal. " +
+            "Entre una y otra espera a que el medidor vuelva a cero (unos 4 segundos). " +
+            "Al terminar pulsa «Terminar y anotar resultado». Ahora se anota la puntuación de cada intento, " +
+            "así sabremos qué umbral te sirve sin repetir la prueba.")
+        botonFuente = p.boton("Micrófono: modo reconocimiento de voz (pulsa para cambiar)") { cambiarFuente() }
+        p.texto("Si te sobra tiempo: haz una segunda ronda A con el otro modo de micrófono, para comparar.")
         p.boton("B. Falsas alarmas: 60 minutos con la TV encendida, sin decirlo") { empezar("tv") }
         p.boton("Terminar y anotar resultado") { terminar() }
         estado = p.texto("", tam = 18f, negrita = true)
@@ -52,18 +63,50 @@ class Prueba3Activity : Activity() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return
         }
-        terminar(anotar = false)
-        modo = m; detecciones = 0; maxScore = 0f; inicio = System.currentTimeMillis()
+        terminar()
+        modo = m; detecciones = 0; maxScore = 0f; nivelMax = 0; inicio = System.currentTimeMillis()
+        picos.clear(); epMax = 0f; epBajos = 0
         escucha = Escucha(this,
             alDetectar = { s ->
                 detecciones++
                 pitido.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
                 ui.post { refrescar() }
             },
-            alBloque = { s -> actual = s; if (s > maxScore) maxScore = s },
+            alBloque = { s, nivel -> bloque(s, nivel) },
+            fuente = if (micNormal) MediaRecorder.AudioSource.MIC else MediaRecorder.AudioSource.VOICE_RECOGNITION,
         ).also { it.iniciar() }
-        Registro.anotar(this, id, "Inicio modo $m")
+        Registro.anotar(this, id, "Inicio modo $m (${nombreFuente()})")
         tick()
+    }
+
+    private fun nombreFuente() = if (micNormal) "micrófono normal" else "micrófono de reconocimiento de voz"
+
+    private fun cambiarFuente() {
+        terminar()
+        micNormal = !micNormal
+        botonFuente.text = "Micrófono: modo " + (if (micNormal) "normal" else "reconocimiento de voz") + " (pulsa para cambiar)"
+    }
+
+    // Se llama desde el hilo de audio, una vez cada 80 ms.
+    private fun bloque(s: Float, nivel: Int) {
+        actual = s
+        if (s > maxScore) maxScore = s
+        if (nivel > nivelMax) nivelMax = nivel
+        if (s >= 0.05f) {
+            if (s > epMax) epMax = s
+            epBajos = 0
+        } else if (epMax > 0f && ++epBajos >= 10) {
+            picos.add(epMax); epMax = 0f; epBajos = 0
+        }
+    }
+
+    private fun resumenPicos(): String {
+        if (epMax > 0f) { picos.add(epMax); epMax = 0f }
+        val l = synchronized(picos) { picos.sortedDescending() }
+        val umbrales = listOf(0.5f, 0.4f, 0.3f, 0.2f, 0.1f)
+        val cuenta = umbrales.joinToString(", ") { u -> "≥${"%.1f".format(u)}: ${l.count { it >= u }}" }
+        val lista = if (l.isEmpty()) "ninguno" else l.joinToString(" ") { "%.2f".format(it) }
+        return "picos (${l.size}): $lista | por umbral: $cuenta"
     }
 
     private fun tick() {
@@ -113,9 +156,10 @@ class Prueba3Activity : Activity() {
         ui.removeCallbacksAndMessages(null)
         if (!anotar) return
         val min = (System.currentTimeMillis() - inicio) / 60000.0
+        val db = if (nivelMax > 0) "%.0f".format(20 * kotlin.math.log10(nivelMax / 32768.0)) else "-inf"
         val txt = when (modo) {
-            "aciertos" -> "Resultado aciertos: $detecciones detecciones de 20 intentos (${"%.1f".format(min)} min, puntuación máx ${"%.2f".format(maxScore)})"
-            else -> "Resultado TV: $detecciones falsas alarmas en ${"%.1f".format(min)} min"
+            "aciertos" -> "Resultado aciertos (${nombreFuente()}): $detecciones detecciones de 20 intentos (${"%.1f".format(min)} min, puntuación máx ${"%.2f".format(maxScore)}, volumen máx $db dBFS) | " + resumenPicos()
+            else -> "Resultado TV (${nombreFuente()}): $detecciones falsas alarmas en ${"%.1f".format(min)} min | " + resumenPicos()
         }
         Registro.anotar(this, id, txt)
         estado.text = txt
