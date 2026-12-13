@@ -112,7 +112,7 @@ class Prueba5Activity : Activity() {
         for (n in 1..5) fila.addView(Button(this).apply {
             text = "$n"; setOnClickListener {
                 val v = ultimaVoz ?: return@setOnClickListener
-                Registro.anotar(this@Prueba5Activity, id, "Puntuación $n/5 para $v")
+                Registro.anotar(this@Prueba5Activity, "P5", "Puntuación $n/5 para $v")
                 estado.text = "Anotado: $n/5 para $v"
             }
         })
