@@ -37,6 +37,11 @@ jobs:
             gh release download "$tag" -R "$GITHUB_REPOSITORY" -p jarvis_es.onnx -D app/src/main/assets/oww
             echo "Modelo propio: $tag"
           fi
+          # Un modelo reentrenado en privado con la voz del usuario se guarda en modelos/ y tiene prioridad.
+          if [ -f modelos/jarvis_es.onnx ]; then
+            cp modelos/jarvis_es.onnx app/src/main/assets/oww/jarvis_es.onnx
+            echo "Modelo propio: modelos/jarvis_es.onnx (reentrenado con voz del usuario)"
+          fi
           ls -la app/src/main/assets/oww
 
       - name: Preparar clave de firma (si existe)
