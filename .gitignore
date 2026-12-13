@@ -7,3 +7,4 @@ app/src/main/assets/oww/
 .idea/
 *.iml
 __pycache__/
+app/libs/

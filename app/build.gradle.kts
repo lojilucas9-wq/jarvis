@@ -42,14 +42,21 @@ android {
     }
 
     packaging {
-        jniLibs { useLegacyPackaging = true }
+        jniLibs {
+            useLegacyPackaging = true
+            // sherpa-onnx trae su propio ONNX Runtime (1.28.x); ambos son compatibles, se queda uno.
+            pickFirsts += "**/libonnxruntime.so"
+        }
     }
 }
 
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // Palabra clave (openWakeWord con ONNX Runtime)
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.28.0")
+    // Voces locales (Kokoro y Piper) con sherpa-onnx; el AAR lo descarga la compilación en CI.
+    implementation(files("libs/sherpa-onnx.aar"))
+    implementation("org.apache.commons:commons-compress:1.28.0")
     // Reconocimiento de voz offline (Vosk)
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
     implementation("net.java.dev.jna:jna:5.18.1@aar")

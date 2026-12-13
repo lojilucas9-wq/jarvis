@@ -10,6 +10,9 @@ import com.jarvis.pruebas.pruebas.Prueba4Activity
 import com.jarvis.pruebas.pruebas.Prueba6Activity
 import com.jarvis.pruebas.pruebas.Prueba9Activity
 import com.jarvis.pruebas.pruebas.GrabarMuestrasActivity
+import com.jarvis.pruebas.bloque2.Prueba5Activity
+import com.jarvis.pruebas.bloque2.Prueba7Activity
+import com.jarvis.pruebas.bloque2.Prueba8Activity
 import com.jarvis.pruebas.util.Pantalla
 import com.jarvis.pruebas.util.Registro
 
@@ -20,7 +23,7 @@ class MainActivity : Activity() {
     }
 
     private fun dibujar() {
-        val p = Pantalla(this, "JARVIS Pruebas — bloque 1")
+        val p = Pantalla(this, "JARVIS Pruebas")
         p.texto("Haz las pruebas en este orden. Cada una explica qué hace antes de empezar. " +
             "Los resultados se guardan solo en este teléfono.")
         p.boton("Prueba 9 · Alarmas y temporizador") { abrir(Prueba9Activity::class.java) }
@@ -30,6 +33,11 @@ class MainActivity : Activity() {
         p.boton("Prueba 3 (opcional) · Grabar mis muestras de «Jarvis»") { abrir(GrabarMuestrasActivity::class.java) }
         p.boton("Prueba 1 · Escucha con pantalla apagada") { abrir(Prueba1Activity::class.java) }
         p.boton("Prueba 6 · IA dentro del teléfono") { abrir(Prueba6Activity::class.java) }
+
+        p.texto("Bloque 2 (en este orden)", tam = 18f, negrita = true)
+        p.boton("Prueba 8 · Ajustes restringidos y SMS") { abrir(Prueba8Activity::class.java) }
+        p.boton("Prueba 7 · WhatsApp") { abrir(Prueba7Activity::class.java) }
+        p.boton("Prueba 5 · Voces candidatas") { abrir(Prueba5Activity::class.java) }
 
         p.texto("Resultados", tam = 18f, negrita = true)
         p.boton("Compartir todos los resultados") {

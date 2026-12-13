@@ -44,6 +44,13 @@ jobs:
           fi
           ls -la app/src/main/assets/oww
 
+      - name: Descargar sherpa-onnx (voces locales)
+        run: |
+          mkdir -p app/libs
+          curl -fsSL -o app/libs/sherpa-onnx.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-1.13.8.aar
+          ls -la app/libs
+
       - name: Preparar clave de firma (si existe)
         env:
           KEYSTORE_B64: ${{ secrets.JARVIS_KEYSTORE_B64 }}

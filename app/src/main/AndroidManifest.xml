@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.READ_SMS" />
 
     <queries>
         <intent>
@@ -18,6 +19,11 @@
         </intent>
         <intent>
             <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
 
@@ -45,6 +51,20 @@
         <activity android:name=".pruebas.GrabarMuestrasActivity" android:exported="false" />
         <activity android:name=".pruebas.Prueba1Activity" android:exported="false" />
         <activity android:name=".pruebas.Prueba6Activity" android:exported="false" />
+        <activity android:name=".bloque2.Prueba8Activity" android:exported="false" />
+        <activity android:name=".bloque2.Prueba7Activity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".bloque2.Prueba5Activity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+
+        <!-- Prueba 7: solo lee notificaciones de WhatsApp -->
+        <service
+            android:name=".bloque2.WhatsAppEscucha"
+            android:exported="true"
+            android:label="JARVIS Pruebas (WhatsApp)"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <!-- Prueba 1: servicio en primer plano con micrófono -->
         <service
