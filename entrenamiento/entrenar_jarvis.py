@@ -457,6 +457,17 @@ def etapa_caracteristicas(t: Path, a):
         log("características", nombre, arr.shape)
 
 
+def recortar_voz(x):
+    """Recorte para grabaciones reales con ruido de fondo: compara la energía con el piso de ruido."""
+    n = len(x) // 160
+    db = 20 * np.log10(np.sqrt((x[: n * 160].reshape(n, 160) ** 2).mean(1)) + 1e-9)
+    piso, pico = np.percentile(db, 20), db.max()
+    voz = np.where(db > max(piso + 12, pico - 30))[0]
+    if len(voz) == 0 or voz[-1] >= n - 3 or (voz[-1] - voz[0]) < 15:
+        return None  # sin voz, cortada al final o demasiado corta
+    return x[max(0, voz[0] * 160 - 800): min(len(x), voz[-1] * 160 + 160 + 800)]
+
+
 def etapa_propias(t: Path, a):
     """Solo las grabaciones del usuario (<trabajo>/propias/*.wav): se procesan aquí y nunca se publican."""
     rng = np.random.default_rng(99)
@@ -471,7 +482,10 @@ def etapa_propias(t: Path, a):
         with wave.open(str(p)) as w:
             assert w.getframerate() == SR and w.getnchannels() == 1, f"{p}: hace falta 16 kHz mono"
             x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
-        x = recortar(x, umbral=0.05)
+        x = recortar_voz(x)
+        if x is None:
+            log("grabación descartada:", p.name)
+            continue
         voz = (x * 32767).astype(np.int16)
         lote, fines = [], []
         for _ in range(a.rondas_propias):

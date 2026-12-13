@@ -1,0 +1,7 @@
+Umbral integrado en el modelo: 0.9999938558253978 (en la app equivale a 0,5)
+umbral | acierto (voces no vistas) | adversarios activados | falsas alarmas/hora
+0.3 | 92.1 % | 2.4 % | 28.89 | tu voz (no vista) 97.3 %
+0.5 | 91.3 % | 2.1 % | 25.15 | tu voz (no vista) 97.3 %
+0.7 | 90.6 % | 1.9 % | 20.94 | tu voz (no vista) 97.3 %
+0.9 | 89.0 % | 1.6 % | 16.08 | tu voz (no vista) 97.3 %
+0.999994 | 69.1 % | 0.4 % | 0.93 | tu voz (no vista) 90.8 %  <== elegido
