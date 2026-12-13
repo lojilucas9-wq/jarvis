@@ -309,7 +309,8 @@ class Mezclador:
     def __init__(self, t: Path, rng):
         self.rng = rng
         self.ruidos = np.load(t / "ruidos.npy").astype(np.float32) / 32768
-        self.charla = [x.astype(np.float32) / 32768 for x in np.load(t / "tts_fra.npy", allow_pickle=True)]
+        fra = t / "tts_fra.npy"
+        self.charla = [x.astype(np.float32) / 32768 for x in np.load(fra, allow_pickle=True)] if fra.exists() else []
 
     def fondo(self, n):
         r = self.rng
@@ -456,6 +457,36 @@ def etapa_caracteristicas(t: Path, a):
         log("características", nombre, arr.shape)
 
 
+def etapa_propias(t: Path, a):
+    """Solo las grabaciones del usuario (<trabajo>/propias/*.wav): se procesan aquí y nunca se publican."""
+    rng = np.random.default_rng(99)
+    ext = Extractor(t, a.procesos)
+    mez = Mezclador(t, rng)
+    rutas = sorted((t / "propias").glob("*.wav"))
+    assert rutas, "no hay grabaciones en propias/"
+    orden = rng.permutation(len(rutas))
+    val = set(orden[: max(1, len(rutas) // 5)].tolist())
+    salida = {"tr": [], "val": []}
+    for i, p in enumerate(rutas):
+        with wave.open(str(p)) as w:
+            assert w.getframerate() == SR and w.getnchannels() == 1, f"{p}: hace falta 16 kHz mono"
+            x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+        x = recortar(x, umbral=0.05)
+        voz = (x * 32767).astype(np.int16)
+        lote, fines = [], []
+        for _ in range(a.rondas_propias):
+            fin = int(rng.uniform(LIENZO - 0.9 * SR, LIENZO - 0.35 * SR))
+            lote.append(mez.mezclar(voz, fin)); fines.append(fin)
+        emb = ext.embeddings(np.stack(lote))
+        w_ = emb.shape[1]
+        for e, fin in zip(emb, fines):
+            for j in ventanas_fin(fin, w_, (0, 1, 2)):
+                salida["val" if i in val else "tr"].append(e[j - 15: j + 1].astype(np.float16))
+    for k, v in salida.items():
+        np.save(t / f"feat_propia_{k}.npy", np.stack(v))
+        log("propias", k, len(v) // 3, "mezclas")
+
+
 # ---------------------------------------------------------------- entrenar
 def falsas_por_hora(puntuaciones, umbral, refractario=25):
     idx = np.where(puntuaciones >= umbral)[0]
@@ -508,6 +539,7 @@ def etapa_entrenar(t: Path, a):
         return np.load(p) if p.exists() else np.zeros((0, 16, 96), np.float16)
 
     pos_tr, pos_val = cargar("pos_tr"), cargar("pos_val")
+    prop_tr, prop_val = cargar("propia_tr"), cargar("propia_val")
     neg_tr, neg_val = cargar("neg_tr"), cargar("neg_val")
     acav = Varios(sorted(t.glob("acav*.npy")))
     val_fp = np.load(t / "validacion_fp.npy").astype(np.float32)
@@ -539,9 +571,12 @@ def etapa_entrenar(t: Path, a):
         sp, sn, sf = puntuar(pos_val), puntuar(neg_val), puntuar(val_fp)
         # Cada grabación positiva aporta 3 ventanas seguidas; en el teléfono basta con que una pase el umbral.
         spc = sp[: len(sp) // 3 * 3].reshape(-1, 3).max(1) if len(sp) >= 3 else sp
+        spp = puntuar(prop_val)
+        sppc = spp[: len(spp) // 3 * 3].reshape(-1, 3).max(1) if len(spp) >= 3 else spp
         r = {}
         for u in UMBRALES:
             r[u] = dict(acierto=float((spc >= u).mean()) if len(spc) else 0.0,
+                        acierto_propias=float((sppc >= u).mean()) if len(sppc) else None,
                         adversarios=float((sn >= u).mean()) if len(sn) else 0.0,
                         fp_hora=falsas_por_hora(sf, u))
         # Punto de trabajo: el umbral más bajo con a lo sumo `fp_objetivo` falsas alarmas por hora.
@@ -560,12 +595,17 @@ def etapa_entrenar(t: Path, a):
             dificiles = muestra[np.argsort(sc)[-4000:]]
         ip = rng.integers(0, len(pos_tr), nb_pos)
         ineg = rng.integers(0, len(neg_tr), nb_neg)
+        if len(prop_tr):  # un tercio de los positivos, con la voz del usuario
+            n_p = nb_pos // 3
+            xp = np.concatenate([pos_tr[ip[n_p:]], prop_tr[rng.integers(0, len(prop_tr), n_p)]])
+        else:
+            xp = pos_tr[ip]
         if dificiles is not None:
             ia = np.sort(np.concatenate([rng.integers(0, len(acav), nb_acav // 2),
                                          rng.choice(dificiles, nb_acav - nb_acav // 2)]))
         else:
             ia = np.sort(rng.integers(0, len(acav), nb_acav))
-        x = np.concatenate([pos_tr[ip], neg_tr[ineg], acav[ia]]).astype(np.float32)
+        x = np.concatenate([xp, neg_tr[ineg], acav[ia]]).astype(np.float32)
         y = np.concatenate([np.ones(nb_pos), np.zeros(nb_neg + nb_acav)]).astype(np.float32)
         x += rng.normal(0, 0.02, x.shape).astype(np.float32) * (rng.random() < 0.5)
         peso_neg = 1 + (a.peso_neg - 1) * min(1.0, paso / (0.6 * a.pasos))
@@ -579,10 +619,10 @@ def etapa_entrenar(t: Path, a):
         if paso % a.cada == 0 or paso == a.pasos:
             r, op = evaluar()
             v = r[op]
-            puntaje = v["acierto"] - v["adversarios"]
+            puntaje = v["acierto"] - v["adversarios"] + (v["acierto_propias"] or 0.0)
             historial.append(dict(paso=paso, perdida=float(perdida), peso_neg=peso_neg, umbral=op, en_umbral=v))
             log(f"paso {paso} pérdida {float(perdida):.4f} | umbral {op} -> acierto {v['acierto']:.3f} "
-                f"advers {v['adversarios']:.3f} fp/h {v['fp_hora']:.2f} | u=0.5: acierto {r[0.5]['acierto']:.3f} "
+                f"propias {v['acierto_propias']} advers {v['adversarios']:.3f} fp/h {v['fp_hora']:.2f} | u=0.5: acierto {r[0.5]['acierto']:.3f} "
                 f"fp/h {r[0.5]['fp_hora']:.2f}")
             if puntaje > mejor and paso >= a.pasos * 0.3:
                 mejor = puntaje
@@ -629,20 +669,22 @@ def etapa_entrenar(t: Path, a):
         if u not in TABLA and u != op:
             continue
         marca = "  <== elegido" if u == op else ""
-        lineas.append(f"{u:.6g} | {v['acierto'] * 100:.1f} % | {v['adversarios'] * 100:.1f} % | {v['fp_hora']:.2f}{marca}")
+        prop = "" if v.get("acierto_propias") is None else f" | tu voz (no vista) {v['acierto_propias'] * 100:.1f} %"
+        lineas.append(f"{u:.6g} | {v['acierto'] * 100:.1f} % | {v['adversarios'] * 100:.1f} % | {v['fp_hora']:.2f}{prop}{marca}")
     (salida / "resumen.txt").write_text("\n".join(lineas) + "\n")
     print("\n".join(lineas))
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("etapas", nargs="+", choices=["descargar", "generar", "caracteristicas", "entrenar"])
+    p.add_argument("etapas", nargs="+", choices=["descargar", "generar", "caracteristicas", "propias", "entrenar"])
     p.add_argument("--trabajo", default="trabajo")
     p.add_argument("--procesos", type=int, default=os.cpu_count() or 2)
     p.add_argument("--acav-trozos", type=int, default=6)
     p.add_argument("--acav-filas", type=int, default=80000)
     p.add_argument("--acav-archivos", type=int, default=3)
     p.add_argument("--rondas", type=int, default=2)
+    p.add_argument("--rondas-propias", type=int, default=40)
     p.add_argument("--fondos", type=int, default=3000)
     p.add_argument("--pasos", type=int, default=40000)
     p.add_argument("--lote", type=int, default=512)

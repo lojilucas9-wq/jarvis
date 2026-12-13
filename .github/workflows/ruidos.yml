@@ -1,0 +1,36 @@
+name: Publicar ruidos de fondo
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ruidos:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Preparar ruidos ESC-50 a 16 kHz
+        run: |
+          pip install "numpy<2.4" scipy
+          python - <<'PY'
+          import argparse, sys
+          sys.path.insert(0, "entrenamiento")
+          from pathlib import Path
+          import entrenar_jarvis as e
+          e.VOCES = {}
+          t = Path("trabajo"); t.mkdir(exist_ok=True)
+          (t / "acav.npy").write_bytes(b"")  # no hace falta aquí
+          (t / "validacion_fp.npy").write_bytes(b"x")
+          e.etapa_descargar(t, argparse.Namespace(acav_archivos=0, acav_trozos=0, acav_filas=0))
+          PY
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "ruidos-${GITHUB_RUN_NUMBER}" trabajo/ruidos.npy --prerelease \
+            --title "Ruidos de fondo ${GITHUB_RUN_NUMBER}" --notes "ESC-50 (CC BY-NC 3.0, Karol J. Piczak) a 16 kHz, 5 s por clip."

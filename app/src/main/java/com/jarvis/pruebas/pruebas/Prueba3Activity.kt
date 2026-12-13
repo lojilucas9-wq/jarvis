@@ -80,6 +80,7 @@ class Prueba3Activity : Activity() {
             },
             alBloque = { s, nivel -> bloque(s, nivel) },
             modelo = modeloActual(),
+            umbral = if (propio) 0.4f else 0.5f,
             fuente = if (micNormal) MediaRecorder.AudioSource.MIC else MediaRecorder.AudioSource.VOICE_RECOGNITION,
         ).also { it.iniciar() }
         Registro.anotar(this, id, "Inicio modo $m (${nombreFuente()}, ${nombreModelo()})")
