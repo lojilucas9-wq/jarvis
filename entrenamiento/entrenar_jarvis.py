@@ -414,7 +414,7 @@ def etapa_caracteristicas(t: Path, a):
                 if x is None:
                     lote.append(mez.solo_fondo()); info.append((None, val))
                 else:
-                    fin = int(rng.uniform(LIENZO - 0.9 * SR, LIENZO - 0.35 * SR))
+                    fin = int(rng.uniform(LIENZO - 0.6 * SR, LIENZO - 0.3 * SR))
                     lote.append(mez.mezclar(x, fin)); info.append((fin, val))
                 if len(lote) >= 64:
                     vaciar()
@@ -475,7 +475,7 @@ def etapa_propias(t: Path, a):
         voz = (x * 32767).astype(np.int16)
         lote, fines = [], []
         for _ in range(a.rondas_propias):
-            fin = int(rng.uniform(LIENZO - 0.9 * SR, LIENZO - 0.35 * SR))
+            fin = int(rng.uniform(LIENZO - 0.6 * SR, LIENZO - 0.3 * SR))
             lote.append(mez.mezclar(voz, fin)); fines.append(fin)
         emb = ext.embeddings(np.stack(lote))
         w_ = emb.shape[1]
