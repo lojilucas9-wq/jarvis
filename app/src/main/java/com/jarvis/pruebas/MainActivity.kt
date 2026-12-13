@@ -35,8 +35,13 @@ class MainActivity : Activity() {
         p.boton("Prueba 6 · IA dentro del teléfono") { abrir(Prueba6Activity::class.java) }
 
         p.texto("Bloque 2 (en este orden)", tam = 18f, negrita = true)
-        p.boton("Prueba 8 · Ajustes restringidos y SMS") { abrir(Prueba8Activity::class.java) }
-        p.boton("Prueba 7 · WhatsApp") { abrir(Prueba7Activity::class.java) }
+        if (BuildConfig.FLAVOR == "completa") {
+            p.boton("Prueba 8 · Ajustes restringidos y SMS") { abrir(Prueba8Activity::class.java) }
+            p.boton("Prueba 7 · WhatsApp") { abrir(Prueba7Activity::class.java) }
+        } else {
+            p.texto("Las pruebas 8 y 7 están en la versión «completa» del APK (pide permisos de SMS y notificaciones, " +
+                "que Google Play Protect puede bloquear al instalar).", tam = 13f)
+        }
         p.boton("Prueba 5 · Voces candidatas") { abrir(Prueba5Activity::class.java) }
 
         p.texto("Resultados", tam = 18f, negrita = true)

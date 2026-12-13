@@ -15,6 +15,16 @@ android {
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
+    // "basica": sin permisos sensibles (se instala aunque Play Protect bloquee apps con SMS o acceso a notificaciones).
+    // "completa": añade el permiso de SMS y el acceso a notificaciones de las pruebas 8 y 7.
+    buildFeatures { buildConfig = true }
+
+    flavorDimensions += "permisos"
+    productFlavors {
+        create("basica") { dimension = "permisos" }
+        create("completa") { dimension = "permisos" }
+    }
+
     signingConfigs {
         create("pruebas") {
             val ks = System.getenv("JARVIS_KEYSTORE_PATH")

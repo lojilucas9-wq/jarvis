@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.READ_SMS" />
+
+    <application>
+        <!-- Prueba 7: solo lee notificaciones de WhatsApp -->
+        <service
+            android:name=".bloque2.WhatsAppEscucha"
+            android:exported="true"
+            android:label="JARVIS Pruebas (WhatsApp)"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

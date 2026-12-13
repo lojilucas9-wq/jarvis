@@ -69,9 +69,10 @@ jobs:
           JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleRelease --stacktrace
+          ./gradlew --no-daemon assembleBasicaRelease assembleCompletaRelease --stacktrace
           mkdir -p salida
-          cp app/build/outputs/apk/release/*.apk "salida/jarvis-pruebas-${GITHUB_RUN_NUMBER}.apk"
+          cp app/build/outputs/apk/basica/release/*.apk "salida/jarvis-pruebas-${GITHUB_RUN_NUMBER}.apk"
+          cp app/build/outputs/apk/completa/release/*.apk "salida/jarvis-pruebas-${GITHUB_RUN_NUMBER}-completa.apk"
 
       - uses: actions/upload-artifact@v4
         with:

@@ -8,7 +8,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
-    <uses-permission android:name="android.permission.READ_SMS" />
 
     <queries>
         <intent>
@@ -55,16 +54,6 @@
         <activity android:name=".bloque2.Prueba7Activity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".bloque2.Prueba5Activity" android:exported="false" android:windowSoftInputMode="adjustResize" />
 
-        <!-- Prueba 7: solo lee notificaciones de WhatsApp -->
-        <service
-            android:name=".bloque2.WhatsAppEscucha"
-            android:exported="true"
-            android:label="JARVIS Pruebas (WhatsApp)"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
 
         <!-- Prueba 1: servicio en primer plano con micrófono -->
         <service
