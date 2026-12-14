@@ -8,3 +8,5 @@ app/src/main/assets/oww/
 *.iml
 __pycache__/
 app/libs/
+*.p12
+asistente/build/

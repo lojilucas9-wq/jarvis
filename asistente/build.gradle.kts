@@ -1,0 +1,55 @@
+plugins {
+    id("com.android.application")
+}
+
+// Firma estable: la clave vive cifrada en firma/jarvis.p12.enc y la descifra el flujo de GitHub
+// con el secreto JARVIS_FIRMA_CLAVE. Sin ella se compila con la clave de depuración (no se publica).
+val rutaFirma: String? = System.getenv("JARVIS_FIRMA_P12")
+val claveFirma: String? = System.getenv("JARVIS_FIRMA_CLAVE")
+val hayFirma = rutaFirma != null && claveFirma != null && file(rutaFirma).exists()
+
+android {
+    namespace = "com.jarvis.asistente"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.jarvis.asistente"
+        minSdk = 33
+        targetSdk = 36
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        ndk { abiFilters += listOf("arm64-v8a") }
+        buildConfigField("boolean", "FIRMA_ESTABLE", hayFirma.toString())
+    }
+
+    buildFeatures { buildConfig = true }
+
+    signingConfigs {
+        create("estable") {
+            if (hayFirma) {
+                storeFile = file(rutaFirma!!)
+                storeType = "PKCS12"
+                storePassword = claveFirma
+                keyAlias = "jarvis"
+                keyPassword = claveFirma
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = if (hayFirma) signingConfigs.getByName("estable") else signingConfigs.getByName("debug")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Para descomprimir la voz local (tar.bz2).
+    implementation("org.apache.commons:commons-compress:1.28.0")
+}

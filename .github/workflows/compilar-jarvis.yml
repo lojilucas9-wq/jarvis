@@ -1,0 +1,62 @@
+name: Compilar JARVIS
+
+on:
+  push:
+    branches: [main]
+    paths: ["asistente/**", ".github/workflows/compilar-jarvis.yml", "build.gradle.kts", "settings.gradle.kts"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Descifrar la firma estable
+        env:
+          CLAVE: ${{ secrets.JARVIS_FIRMA_CLAVE }}
+        run: |
+          if [ -n "$CLAVE" ] && [ -f firma/jarvis.p12.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in firma/jarvis.p12.enc \
+              -out "$RUNNER_TEMP/jarvis.p12" -pass env:CLAVE
+            echo "JARVIS_FIRMA_P12=$RUNNER_TEMP/jarvis.p12" >> "$GITHUB_ENV"
+            echo "FIRMADO=si" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Sin firma estable todavía: el APK solo queda como artefacto, no se publica."
+            echo "FIRMADO=no" >> "$GITHUB_ENV"
+          fi
+
+      - name: Compilar
+        env:
+          JARVIS_FIRMA_CLAVE: ${{ secrets.JARVIS_FIRMA_CLAVE }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :asistente:assembleRelease --stacktrace
+          mkdir -p salida
+          cp asistente/build/outputs/apk/release/*.apk "salida/jarvis-${GITHUB_RUN_NUMBER}.apk"
+          rm -f "$RUNNER_TEMP/jarvis.p12"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-${{ github.run_number }}
+          path: salida/*.apk
+
+      - name: Publicar versión
+        if: env.FIRMADO == 'si'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "jarvis-${GITHUB_RUN_NUMBER}" salida/*.apk \
+            --title "JARVIS ${GITHUB_RUN_NUMBER}" \
+            --notes "JARVIS versión 1.0.${GITHUB_RUN_NUMBER}. Commit ${GITHUB_SHA::7}." \
+            --prerelease

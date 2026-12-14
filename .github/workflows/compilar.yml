@@ -3,7 +3,7 @@ name: Compilar APK de pruebas
 on:
   push:
     branches: [main]
-    paths-ignore: ["entrenamiento/**", ".github/workflows/entrenar.yml", "docs/**", "*.md"]
+    paths-ignore: ["entrenamiento/**", ".github/workflows/entrenar.yml", "docs/**", "*.md", "asistente/**", "firma/**", ".github/workflows/compilar-jarvis.yml", ".github/workflows/firma.yml"]
   workflow_dispatch:
 
 permissions:

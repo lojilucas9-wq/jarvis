@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "jarvis"
 include(":app")
+include(":asistente")
