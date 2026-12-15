@@ -40,6 +40,9 @@
         android:icon="@android:drawable/ic_btn_speak_now"
         android:allowBackup="false"
         android:theme="@android:style/Theme.DeviceDefault">
+        <!-- Gemma en la GPU (OpenCL), si el teléfono lo ofrece -->
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
 
         <activity
             android:name=".MainActivity"

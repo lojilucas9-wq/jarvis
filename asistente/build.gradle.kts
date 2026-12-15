@@ -67,4 +67,6 @@ dependencies {
     implementation(files("libs/onnxruntime-oww.aar"))
     // Voz local Piper «Dave» con sherpa-onnx; el AAR lo descarga la compilación en CI.
     implementation(files("libs/sherpa-onnx.aar"))
+    // Cerebro local: Gemma 4 E2B con LiteRT-LM (etapa 4)
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.1")
 }

@@ -1,0 +1,208 @@
+package com.jarvis.asistente.cerebro
+
+import android.content.Context
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.SamplerConfig
+import com.jarvis.asistente.memoria.Memoria
+import com.jarvis.asistente.modelos.Modelos
+import com.jarvis.asistente.ordenes.Orden
+import com.jarvis.asistente.util.Registro
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.concurrent.thread
+
+/**
+ * Cerebro local (etapa 4): Gemma 4 E2B en el teléfono, sin internet.
+ *
+ * Solo se usa cuando las reglas fijas no entendieron la frase. Gemma contesta con un JSON que dice
+ * qué acción de la lista quiere hacer, o una respuesta para conversar. Ese JSON se traduce a una
+ * [Orden] y pasa por el mismo guardián que las órdenes de las reglas: Gemma no puede inventar
+ * acciones, porque cualquier nombre que no esté en la lista se descarta.
+ *
+ * El modelo se carga al oír «Jarvis» (en paralelo con el saludo) y se libera tras unos minutos sin uso.
+ */
+object Cerebro {
+    private const val PARTE = "Cerebro"
+    private const val OCIOSO_MS = 5 * 60_000L
+    private const val LIMITE_MS = 12_000L
+
+    private val lock = Any()
+    private var engine: Engine? = null
+    private var conv: Conversation? = null
+    private var convBloqueado = false
+    @Volatile private var ultimoUso = 0L
+    @Volatile var cargado = false; private set
+    @Volatile var motor = ""; private set
+
+    fun disponible(ctx: Context) = Modelos.archivoGemma(ctx) != null
+
+    /** Empieza a cargar Gemma en segundo plano, si no está cargado. */
+    fun precargar(ctx: Context) {
+        if (cargado || !disponible(ctx)) return
+        thread(name = "jarvis-cerebro-carga") {
+            try { synchronized(lock) { cargar(ctx) } }
+            catch (e: Throwable) { Registro.anotar(ctx, PARTE, "ERROR al cargar Gemma: ${e.javaClass.simpleName}: ${e.message}") }
+        }
+    }
+
+    /** Nueva conversación: Gemma olvida lo charlado antes (la memoria local se mantiene). */
+    fun nuevaCharla() {
+        thread(name = "jarvis-cerebro-reset") { synchronized(lock) { cerrarConv() } }
+    }
+
+    private fun cerrarConv() {
+        try { conv?.close() } catch (_: Throwable) {}
+        conv = null
+    }
+
+    private fun cargar(ctx: Context): Engine {
+        engine?.let { return it }
+        val f = Modelos.archivoGemma(ctx) ?: throw IllegalStateException("Gemma no está descargado")
+        val t0 = System.currentTimeMillis()
+        var error: Throwable? = null
+        for ((nombre, backend) in listOf("GPU" to { Backend.GPU() }, "CPU" to { Backend.CPU() })) {
+            try {
+                val e = Engine(EngineConfig(modelPath = f.absolutePath, backend = backend(), cacheDir = ctx.cacheDir.path))
+                e.initialize()
+                engine = e; motor = nombre; cargado = true; ultimoUso = System.currentTimeMillis()
+                Registro.anotar(ctx, PARTE, "Gemma cargado en $nombre en ${System.currentTimeMillis() - t0} ms")
+                return e
+            } catch (e: Throwable) {
+                error = e
+                Registro.anotar(ctx, PARTE, "Gemma no cargó en $nombre: ${e.javaClass.simpleName}: ${e.message}")
+            }
+        }
+        throw error ?: IllegalStateException("Gemma no cargó")
+    }
+
+    /** Libera la memoria (~2 GB) si hace rato que no se usa. */
+    fun liberarSiOcioso(ctx: Context) {
+        if (!cargado || System.currentTimeMillis() - ultimoUso < OCIOSO_MS) return
+        thread(name = "jarvis-cerebro-libera") {
+            synchronized(lock) {
+                if (System.currentTimeMillis() - ultimoUso < OCIOSO_MS) return@synchronized
+                liberarAhora()
+                Registro.anotar(ctx, PARTE, "Gemma liberado por inactividad")
+            }
+        }
+    }
+
+    fun liberar() = synchronized(lock) { liberarAhora() }
+
+    private fun liberarAhora() {
+        cerrarConv()
+        try { engine?.close() } catch (_: Throwable) {}
+        engine = null; cargado = false; motor = ""
+    }
+
+    /**
+     * Le pasa la frase a Gemma y devuelve la orden que corresponde. [bloqueado]: con el teléfono
+     * bloqueado no se le cuenta a Gemma lo que hay en la memoria (podría decirlo en voz alta).
+     */
+    fun pensar(ctx: Context, texto: String, bloqueado: Boolean): Orden {
+        synchronized(lock) {
+            val e = cargar(ctx)
+            ultimoUso = System.currentTimeMillis()
+            if (conv != null && convBloqueado != bloqueado) cerrarConv()
+            val c = conv ?: e.createConversation(ConversationConfig(
+                systemInstruction = Contents.of(instrucciones(ctx, bloqueado)),
+                samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = 0.6),
+            )).also { conv = it; convBloqueado = bloqueado }
+
+            // Si Gemma se queda pensando demasiado, se corta.
+            var listo = false
+            val vigia = thread(name = "jarvis-cerebro-vigia") {
+                try { Thread.sleep(LIMITE_MS) } catch (_: InterruptedException) { return@thread }
+                if (!listo) try { c.cancelProcess() } catch (_: Throwable) {}
+            }
+            val t0 = System.currentTimeMillis()
+            val crudo = try {
+                c.sendMessage(texto).toString().trim()
+            } catch (ex: Throwable) {
+                listo = true; vigia.interrupt()
+                cerrarConv()
+                Registro.anotar(ctx, PARTE, "ERROR al pensar: ${ex.javaClass.simpleName}: ${ex.message}")
+                return Orden.Desconocida
+            }
+            listo = true; vigia.interrupt()
+            ultimoUso = System.currentTimeMillis()
+            val orden = traducir(crudo)
+            Registro.anotar(ctx, PARTE, "Pensó en ${System.currentTimeMillis() - t0} ms ($motor) → ${orden.tipo}" +
+                if (orden is Orden.Desconocida) " (respuesta no válida)" else "")
+            return orden
+        }
+    }
+
+    private fun instrucciones(ctx: Context, bloqueado: Boolean): String {
+        val ahora = SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy, HH:mm", Locale("es", "AR")).format(Date())
+        val datos = if (bloqueado) "(el teléfono está bloqueado: no hables de datos personales del señor)"
+            else Memoria.datos(ctx).ifEmpty { listOf("(todavía nada)") }.joinToString("\n") { "- $it" }
+        return """
+Eres JARVIS, el mayordomo digital del señor, dentro de su teléfono Android. Hablas español con trato de usted y lo llamas «señor». Tu carácter: mayordomo británico, educado, sereno, leal, con un humor seco y sutil. Tus respuestas se leen en voz alta: una o dos frases cortas, sin listas, sin emojis, sin símbolos.
+
+Ahora es $ahora.
+
+Lo que sabes del señor (te lo pidió recordar):
+$datos
+
+Acciones que puedes hacer en el teléfono (NINGUNA otra):
+hora, fecha, bateria, linterna_encender, linterna_apagar, volumen_subir, volumen_bajar, volumen_nivel (campo "nivel" 0 a 100), temporizador (campo "segundos"), alarma (campos "hora" 0 a 23 y "minuto"), abrir_app (campo "app"), despedida (cuando el señor se despide o no necesita nada más).
+No puedes llamar, enviar mensajes, buscar en internet, ver el clima ni nada fuera de esa lista: si te lo piden, dilo con amabilidad y sin inventar. Nunca digas que hiciste algo que no está en la lista. Si no sabes algo, dilo.
+
+Responde SIEMPRE con un único objeto JSON en una sola línea y nada más:
+- Para conversar o responder: {"accion":"ninguna","respuesta":"..."}
+- Para una acción: {"accion":"nombre", ...campos...}
+
+Ejemplos:
+Señor: ponme un temporizador de diez minutos → {"accion":"temporizador","segundos":600}
+Señor: está muy oscuro acá → {"accion":"linterna_encender"}
+Señor: no escucho nada, más fuerte → {"accion":"volumen_subir"}
+Señor: despertame mañana a las seis y media → {"accion":"alarma","hora":6,"minuto":30}
+Señor: poné la música de Spotify → {"accion":"abrir_app","app":"Spotify"}
+Señor: bueno, me voy a dormir → {"accion":"despedida"}
+Señor: ¿cómo estás? → {"accion":"ninguna","respuesta":"Impecable, señor, como siempre. ¿En qué puedo servirle?"}
+Señor: llamá a mi mamá → {"accion":"ninguna","respuesta":"Me temo que todavía no tengo permitido hacer llamadas, señor."}
+""".trim()
+    }
+
+    /** Convierte la respuesta de Gemma en una orden de la lista; si no se puede, Desconocida. */
+    fun traducir(crudo: String): Orden {
+        val i = crudo.indexOf('{'); val f = crudo.lastIndexOf('}')
+        if (i < 0 || f <= i) {
+            // Contestó sin JSON: si parece una frase razonable, se usa como charla.
+            val limpio = limpiar(crudo)
+            return if (limpio.length in 2..300) Orden.Charla(limpio) else Orden.Desconocida
+        }
+        val j = try { JSONObject(crudo.substring(i, f + 1)) } catch (_: Exception) { return Orden.Desconocida }
+        fun entero(k: String): Int? = if (j.has(k)) j.optString(k).trim().toDoubleOrNull()?.toInt() else null
+        return when (j.optString("accion").trim().lowercase()) {
+            "hora" -> Orden.Hora
+            "fecha" -> Orden.Fecha
+            "bateria", "batería" -> Orden.Bateria
+            "linterna_encender" -> Orden.Linterna(true)
+            "linterna_apagar" -> Orden.Linterna(false)
+            "volumen_subir" -> Orden.Volumen(delta = +1)
+            "volumen_bajar" -> Orden.Volumen(delta = -1)
+            "volumen_nivel" -> entero("nivel")?.let { Orden.Volumen(nivel = it.coerceIn(0, 100)) } ?: Orden.Desconocida
+            "temporizador" -> entero("segundos")?.takeIf { it in 1..86_400 }?.let { Orden.Temporizador(it) } ?: Orden.Desconocida
+            "alarma" -> {
+                val h = entero("hora"); val m = entero("minuto") ?: 0
+                if (h != null && h in 0..23 && m in 0..59) Orden.Alarma(h, m) else Orden.Desconocida
+            }
+            "abrir_app" -> j.optString("app").trim().takeIf { it.isNotEmpty() }?.let { Orden.AbrirApp(it) } ?: Orden.Desconocida
+            "despedida" -> Orden.Despedida
+            "ninguna", "" -> limpiar(j.optString("respuesta")).takeIf { it.length >= 2 }?.let { Orden.Charla(it.take(400)) } ?: Orden.Desconocida
+            // Una acción que no está en la lista: se descarta (aunque traiga una respuesta).
+            else -> Orden.Desconocida
+        }
+    }
+
+    private fun limpiar(t: String) = t.replace(Regex("[*_#`{}\\[\\]]"), "").replace(Regex("\\s+"), " ").trim()
+}

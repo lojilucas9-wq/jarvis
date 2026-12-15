@@ -23,6 +23,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.service.quicksettings.TileService
 import com.jarvis.asistente.MainActivity
+import com.jarvis.asistente.cerebro.Cerebro
 import com.jarvis.asistente.ordenes.Acciones
 import com.jarvis.asistente.ordenes.Frases
 import com.jarvis.asistente.ordenes.Interprete
@@ -83,6 +84,8 @@ class JarvisService : Service() {
         abrirMicrofono()
         Registro.anotar(this, parte, "ENCENDIDA. ${bateria()}")
         handler.postDelayed(latido, LATIDO_MS)
+        handler.removeCallbacks(revisarCerebro)
+        handler.postDelayed(revisarCerebro, 60_000)
         avisarCambio()
         return START_NOT_STICKY
     }
@@ -154,6 +157,9 @@ class JarvisService : Service() {
         if (!activo) return
         atendiendo = true
         avisarCambio()
+        // El cerebro local empieza a cargar mientras JARVIS saluda; cada «Jarvis» es una charla nueva.
+        Cerebro.nuevaCharla()
+        Cerebro.precargar(this)
         // En lugar del pitido, JARVIS contesta «Sí, señor» (o similar) con la voz Dave.
         // El reconocedor se abre recién cuando termina de hablar, para no escucharse a sí mismo.
         thread(name = "jarvis-saludo") {
@@ -207,7 +213,16 @@ class JarvisService : Service() {
             Registro.anotar(this, parte, "Orden escuchada${if (seguimiento) " (conversación)" else ""}: $palabras palabras en $ms ms (el texto no se guarda)")
             avisarCambio()
             thread(name = "jarvis-accion") {
-                val orden = Interprete.interpretar(texto)
+                var orden = Interprete.interpretar(texto)
+                if (orden is Orden.Desconocida && Cerebro.disponible(this)) {
+                    // Las reglas no la entendieron: se la pasa a Gemma.
+                    if (!Cerebro.cargado) try { Habla.decir(this, Frases.unMomento()) } catch (_: Exception) {}
+                    val bloqueado = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+                    orden = try { Cerebro.pensar(this, texto, bloqueado) } catch (e: Throwable) {
+                        Registro.anotar(this, parte, "ERROR del cerebro: ${e.javaClass.simpleName}: ${e.message}")
+                        Orden.Desconocida
+                    }
+                }
                 ultimaAccion = orden.tipo
                 val dicho = Acciones.ejecutar(this, orden)
                 val cierra = orden is Orden.Despedida || orden is Orden.Cancelar
@@ -278,6 +293,14 @@ class JarvisService : Service() {
         stopSelf()
     }
 
+    /** Cada minuto: libera Gemma si hace 5 minutos que no se usa. */
+    private val revisarCerebro = object : Runnable {
+        override fun run() {
+            if (!atendiendo) Cerebro.liberarSiOcioso(this@JarvisService)
+            handler.postDelayed(this, 60_000)
+        }
+    }
+
     private val latido = object : Runnable {
         override fun run() {
             val nuevos = bloques - bloquesEnLatido
@@ -340,6 +363,8 @@ class JarvisService : Service() {
         cerrarMicrofono()
         pitido?.release(); pitido = null
         Habla.liberar()
+        handler.removeCallbacks(revisarCerebro)
+        thread(name = "jarvis-cerebro-fin") { Cerebro.liberar() }
         activo = false
         microfonoPausado = false
         atendiendo = false

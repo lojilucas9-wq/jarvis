@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.provider.Settings
+import com.jarvis.asistente.memoria.Memoria
 import com.jarvis.asistente.util.Registro
 import java.util.Calendar
 import java.util.Locale
@@ -61,6 +62,22 @@ object Acciones {
         is Orden.Temporizador -> temporizador(ctx, o.segundos)
         is Orden.Alarma -> alarma(ctx, o.hora, o.minuto)
         is Orden.AbrirApp -> abrir(ctx, o.nombre)
+        is Orden.Recordar -> {
+            Memoria.recordar(ctx, o.dato)
+            Frases.anotado()
+        }
+        Orden.QueRecuerdas -> {
+            val d = Memoria.datos(ctx)
+            if (d.isEmpty()) "Todavía no me pidió recordar nada, señor."
+            else "Recuerdo ${if (d.size == 1) "esto" else "estas ${d.size} cosas"}, señor: " + d.joinToString(". ") + "."
+        }
+        is Orden.Olvidar -> if (o.que == null) {
+            Memoria.olvidarTodo(ctx); "Hecho, señor. He borrado todo lo que me pidió recordar."
+        } else {
+            val n = Memoria.olvidar(ctx, o.que, Interprete::normalizar)
+            if (n == 0) "No tenía nada anotado sobre eso, señor." else "Olvidado, señor."
+        }
+        is Orden.Charla -> o.respuesta
         Orden.Desconocida -> Frases.noSe()
     }
 
@@ -133,19 +150,14 @@ object Acciones {
         return "Alarma para ${horaHablada(h, m)}, señor."
     }
 
+    /**
+     * El reloj de Xiaomi no deja que otras apps quiten alarmas (ACTION_DISMISS_ALARM solo lo abre).
+     * Por ahora se abre la lista de alarmas y se avisa; en la etapa 6 JARVIS tendrá alarmas propias.
+     */
     private fun quitarAlarma(ctx: Context, h: Int?, m: Int?): String {
         if (!puedeAbrir(ctx)) return SIN_PERMISO
-        val i = Intent(AlarmClock.ACTION_DISMISS_ALARM).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-        if (h != null) {
-            i.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_TIME)
-                .putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, m ?: 0)
-        } else {
-            i.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_NEXT)
-        }
-        ctx.startActivity(i)
-        return if (h != null) "Desactivé la alarma de ${horaHablada(h, m ?: 0)}, señor."
-            else "Desactivé la próxima alarma, señor."
+        ctx.startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return "Le abrí el reloj, señor. Desactívela allí, por favor; el reloj no me permite quitarla yo."
     }
 
     private fun abrir(ctx: Context, nombre: String): String {

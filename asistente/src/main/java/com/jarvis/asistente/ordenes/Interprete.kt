@@ -22,6 +22,13 @@ sealed class Orden(val riesgo: Riesgo, val tipo: String) {
     /** Desactivar una alarma: a una hora concreta o, si no se dice, la próxima. */
     class QuitarAlarma(val hora: Int?, val minuto: Int?) : Orden(Riesgo.MEDIO, "desactivar alarma")
     class AbrirApp(val nombre: String) : Orden(Riesgo.MEDIO, "abrir app")
+    /** Memoria local (etapa 4). Recordar es inofensivo; leer o borrar la memoria exige desbloquear. */
+    class Recordar(val dato: String) : Orden(Riesgo.BAJO, "recordar")
+    object QueRecuerdas : Orden(Riesgo.MEDIO, "leer memoria")
+    /** que == null: olvidar todo. */
+    class Olvidar(val que: String?) : Orden(Riesgo.MEDIO, "olvidar")
+    /** Respuesta de conversación libre de Gemma (no hace nada en el teléfono). */
+    class Charla(val respuesta: String) : Orden(Riesgo.BAJO, "charla")
     object Desconocida : Orden(Riesgo.BAJO, "desconocida")
 }
 
@@ -54,6 +61,9 @@ object Interprete {
     fun interpretar(texto: String): Orden {
         val t = normalizar(texto)
         fun tiene(vararg p: String) = p.any { Regex("\\b$it\\b").containsMatchIn(t) }
+
+        // Memoria: se mira primero, porque lo que hay que recordar puede contener cualquier palabra.
+        memoria(texto, t)?.let { return it }
 
         if (tiene("gracias", "eso es todo", "es todo", "nada mas", "chau", "chao", "hasta luego", "terminamos",
                 "eso seria todo", "listo jarvis", "adios")) return Orden.Despedida
@@ -95,6 +105,23 @@ object Interprete {
             .find(t)?.let { return Orden.AbrirApp(it.groupValues[1].trim()) }
 
         return Orden.Desconocida
+    }
+
+    /** «recordá que…», «¿qué recordás de mí?», «olvidá que…», «olvidá todo». */
+    private fun memoria(original: String, t: String): Orden? {
+        val o = original.trim().replace(Regex("^[¿¡]+"), "")
+        Regex("^(?:jarvis,? )?(?:record[aá]|recuerd[ae]|acord[aá]te|acu[eé]rdate|anot[aá]|anote|guard[aá]|guarde|memoriz[aá])(?: que| de que)? (.+)$",
+            RegexOption.IGNORE_CASE).find(o)?.let { m ->
+            val dato = m.groupValues[1].trim()
+            if (normalizar(dato).split(" ").size >= 2) return Orden.Recordar(dato)
+        }
+        if (Regex("^(?:jarvis )?(?:olvida|olvide|borra|borre) (?:todo|toda la memoria|tu memoria|la memoria|lo que sabes)( de mi)?$").containsMatchIn(t))
+            return Orden.Olvidar(null)
+        Regex("^(?:jarvis,? )?(?:olvid[aá]|olvide|olv[ií]date de|borr[aá] de tu memoria)(?: que| lo de| de que)? (.+)$", RegexOption.IGNORE_CASE)
+            .find(o)?.let { m -> if (!m.groupValues[1].contains("alarma")) return Orden.Olvidar(m.groupValues[1].trim()) }
+        if (Regex("\\b(que (recordas|recuerdas|te acordas|sabes de mi|tenes anotado|tienes anotado|sabes sobre mi)|tu memoria)\\b").containsMatchIn(t))
+            return Orden.QueRecuerdas
+        return null
     }
 
     /** «5 minutos», «un minuto y medio», «media hora», «30 segundos», «1 hora». */

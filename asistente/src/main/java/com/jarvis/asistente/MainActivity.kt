@@ -66,15 +66,15 @@ class MainActivity : Activity() {
             "y arrastrá el botón «JARVIS». Después de reiniciar el teléfono hay que encenderla de nuevo " +
             "(Android no deja abrir el micrófono solo al arrancar).", tam = 13f)
 
-        p.texto("Prueba de la etapa 3", tam = 18f, negrita = true)
-        p.texto("Decí «Jarvis», esperá «Sí, señor» y probá estas órdenes. Después de la primera ya no hace falta repetir " +
-            "«Jarvis»: sigue atento hasta que digas «gracias» / «eso es todo» o pasen unos 15 segundos de silencio. " +
-            "Marcá si cada orden funcionó. Lo que dijiste solo se muestra acá: no se guarda.", tam = 13f)
-        p.texto(listOf("Qué hora es", "Qué día es hoy", "Cuánta batería tengo", "Prendé la linterna",
-            "Apagá la linterna", "Subí el volumen", "Bajá el volumen", "Volumen al 50",
-            "Poné un temporizador de 1 minuto", "Avisame en 30 segundos", "Poné una alarma a las 7 y media",
-            "Despertame a las 8 de la noche", "Desactivá la alarma de las 8 de la noche", "Abrí YouTube",
-            "Abrí la calculadora", "Eso es todo, gracias")
+        p.texto("Prueba de la etapa 4", tam = 18f, negrita = true)
+        p.texto("Necesita el cerebro Gemma descargado (abajo, con Wi-Fi). Decí «Jarvis» y probá frases libres: " +
+            "lo que las reglas no entienden lo piensa Gemma, en el teléfono y sin internet. La primera vez tarda " +
+            "unos segundos en cargar («Un momento, señor»). Marcá si cada respuesta estuvo bien y si tardó menos de 3 s.", tam = 13f)
+        p.texto(listOf("¿Cómo estás, Jarvis?", "Contame un chiste", "Está muy oscuro acá", "No escucho nada, más fuerte",
+            "Avisame cuando pasen diez minutos", "Mañana a las seis tengo que levantarme", "¿Cuál es la capital de Australia?",
+            "Llamá a mi mamá (debe decir que todavía no puede)", "Recordá que mi color favorito es el azul",
+            "¿Cuál es mi color favorito?", "¿Qué recordás de mí?", "Olvidá que mi color favorito es el azul",
+            "Desactivá la alarma (abre el reloj y avisa)", "Bueno, me voy a dormir")
             .mapIndexed { i, f -> "${i + 1}. $f" }.joinToString("\n"), tam = 14f)
         cuenta = p.texto("")
         ultima = p.texto("", negrita = true)
@@ -140,7 +140,7 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
         cuenta.text = "Detecciones de «Jarvis»: ${JarvisService.detecciones} · órdenes entendidas: " +
             "${JarvisService.frasesEntendidas} · sin entender: ${JarvisService.fallos}\n" +
-            "Etapa 3: ${prefs.getInt("bien3", 0)} funcionaron, ${prefs.getInt("mal3", 0)} no"
+            "Etapa 4: ${prefs.getInt("bien4", 0)} bien, ${prefs.getInt("mal4", 0)} mal"
         ultima.text = when {
             JarvisService.enConversacion -> "En conversación: hablale sin decir «Jarvis». Para terminar: «gracias» o «eso es todo»."
             JarvisService.atendiendo -> "Escuchando tu orden…"
@@ -152,10 +152,10 @@ class MainActivity : Activity() {
 
     private fun marcar(bien: Boolean) {
         val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
-        val k = if (bien) "bien3" else "mal3"
+        val k = if (bien) "bien4" else "mal4"
         val n = prefs.getInt(k, 0) + 1
         prefs.edit().putInt(k, n).apply()
-        Registro.anotar(this, "Etapa 3", "Orden «${JarvisService.ultimaAccion ?: "?"}» marcada como ${if (bien) "funcionó" else "NO funcionó"} (total $k: $n)")
+        Registro.anotar(this, "Etapa 4", "Orden «${JarvisService.ultimaAccion ?: "?"}» marcada como ${if (bien) "funcionó" else "NO funcionó"} (total $k: $n)")
         refrescar()
     }
 

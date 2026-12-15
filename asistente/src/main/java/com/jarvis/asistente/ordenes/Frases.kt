@@ -30,6 +30,10 @@ object Frases {
         "Lamento decirle que eso todavía no lo sé hacer, señor."))
 
     /** No entendió palabras. */
+    fun anotado() = una(listOf("Anotado, señor.", "Lo recordaré, señor.", "Queda guardado, señor.", "No lo olvidaré, señor."))
+
+    fun unMomento() = una(listOf("Un momento, señor.", "Permítame pensarlo, señor.", "Déjeme ver, señor."))
+
     fun noEntendi() = una(listOf("Disculpe, señor, no le entendí.", "¿Perdón, señor?", "¿Podría repetirlo, señor?"))
 
     /** Saludo cuando hace rato que no se habla con JARVIS (más de 2 horas). */
