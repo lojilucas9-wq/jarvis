@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.os.Handler
 import android.os.Looper
 import android.widget.Button
@@ -46,6 +48,11 @@ class MainActivity : Activity() {
         p.texto("Permisos", tam = 18f, negrita = true)
         estadoPermisos = p.texto("")
         p.boton("Dar permisos de micrófono y notificaciones") { pedirPermisos() }
+        p.texto("Para abrir apps, alarmas y temporizadores con la app cerrada, Android pide dos permisos más:", tam = 13f)
+        p.boton("Permitir «Mostrar sobre otras apps»") {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        }
+        p.boton("HyperOS: permitir ventanas emergentes en segundo plano") { abrirPermisosHyperOs() }
 
         p.texto("Escucha", tam = 18f, negrita = true)
         estadoEscucha = p.texto("")
@@ -59,13 +66,18 @@ class MainActivity : Activity() {
             "y arrastrá el botón «JARVIS». Después de reiniciar el teléfono hay que encenderla de nuevo " +
             "(Android no deja abrir el micrófono solo al arrancar).", tam = 13f)
 
-        p.texto("Prueba de la etapa 2", tam = 18f, negrita = true)
-        p.texto("Con la escucha encendida, decí «Jarvis», esperá a que conteste «Sí, señor» y decí una frase. JARVIS te repite " +
-            "lo que entendió. Después marcá si entendió bien. La frase solo se muestra acá: no se guarda.", tam = 13f)
+        p.texto("Prueba de la etapa 3", tam = 18f, negrita = true)
+        p.texto("Decí «Jarvis», esperá «Sí, señor» y probá estas órdenes. Después de cada una, marcá si funcionó. " +
+            "Lo que dijiste solo se muestra acá: no se guarda.", tam = 13f)
+        p.texto(listOf("Qué hora es", "Qué día es hoy", "Cuánta batería tengo", "Prendé la linterna",
+            "Apagá la linterna", "Subí el volumen", "Bajá el volumen", "Volumen al 50",
+            "Poné un temporizador de 1 minuto", "Avisame en 30 segundos", "Poné una alarma a las 7 y media",
+            "Despertame a las 8 de la noche", "Abrí YouTube", "Abrí la calculadora", "Gracias")
+            .mapIndexed { i, f -> "${i + 1}. $f" }.joinToString("\n"), tam = 14f)
         cuenta = p.texto("")
         ultima = p.texto("", negrita = true)
-        p.boton("✓ Entendió bien") { marcar(true) }
-        p.boton("✗ Entendió mal") { marcar(false) }
+        p.boton("✓ Funcionó") { marcar(true) }
+        p.boton("✗ No funcionó") { marcar(false) }
         p.boton("Probar la voz") {
             thread { val v = Habla.decir(this, "Hola, soy Jarvis. Así suena mi voz."); Registro.anotar(this, "Voz", "Prueba de voz con $v") }
         }
@@ -110,7 +122,9 @@ class MainActivity : Activity() {
     private fun refrescar() {
         val mic = tienePermiso(Manifest.permission.RECORD_AUDIO)
         val notif = tienePermiso(Manifest.permission.POST_NOTIFICATIONS)
-        estadoPermisos.text = "Micrófono: ${if (mic) "concedido" else "falta"} · Notificaciones: ${if (notif) "concedido" else "falta"}"
+        val sobre = Settings.canDrawOverlays(this)
+        estadoPermisos.text = "Micrófono: ${if (mic) "concedido" else "falta"} · Notificaciones: ${if (notif) "concedido" else "falta"}" +
+            " · Mostrar sobre otras apps: ${if (sobre) "concedido" else "falta"}"
         estadoEscucha.text = when {
             !JarvisService.activo -> "Apagada."
             JarvisService.microfonoPausado -> "Encendida, micrófono en pausa."
@@ -127,7 +141,7 @@ class MainActivity : Activity() {
             "Marcadas: ${prefs.getInt("bien", 0)} bien, ${prefs.getInt("mal", 0)} mal"
         ultima.text = when {
             JarvisService.atendiendo -> "Escuchando tu orden…"
-            JarvisService.ultimaFrase != null -> "Última orden: «${JarvisService.ultimaFrase}»"
+            JarvisService.ultimaFrase != null -> "Última orden: «${JarvisService.ultimaFrase}» → ${JarvisService.ultimaAccion ?: "?"}"
             else -> ""
         }
         registro.text = Registro.leer(this).lines().takeLast(40).joinToString("\n")
@@ -138,7 +152,7 @@ class MainActivity : Activity() {
         val k = if (bien) "bien" else "mal"
         val n = prefs.getInt(k, 0) + 1
         prefs.edit().putInt(k, n).apply()
-        Registro.anotar(this, "Etapa 2", "Marcada como ${if (bien) "bien" else "mal"} entendida (total $k: $n)")
+        Registro.anotar(this, "Etapa 3", "Orden «${JarvisService.ultimaAccion ?: "?"}» marcada como ${if (bien) "funcionó" else "NO funcionó"} (total $k: $n)")
         refrescar()
     }
 
@@ -161,6 +175,17 @@ class MainActivity : Activity() {
                 ui.post { refrescar() }
             }
         }
+    }
+
+    /** HyperOS tiene su propio permiso «Ventanas emergentes en segundo plano»; si no existe esa pantalla, se abren los datos de la app. */
+    private fun abrirPermisosHyperOs() {
+        val miui = Intent("miui.intent.action.APP_PERM_EDITOR")
+            .setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity")
+            .putExtra("extra_pkgname", packageName)
+        try { startActivity(miui) } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }
+        Registro.anotar(this, "Permisos", "Abierta la pantalla de permisos de HyperOS")
     }
 
     private fun tienePermiso(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED

@@ -23,6 +23,8 @@ import android.os.IBinder
 import android.os.Looper
 import android.service.quicksettings.TileService
 import com.jarvis.asistente.MainActivity
+import com.jarvis.asistente.ordenes.Acciones
+import com.jarvis.asistente.ordenes.Interprete
 import com.jarvis.asistente.util.Registro
 import com.jarvis.asistente.voz.Detector
 import com.jarvis.asistente.voz.Habla
@@ -171,7 +173,7 @@ class JarvisService : Service() {
                     ultimaFrase = texto
                     val palabras = texto.split(Regex("\\s+")).size
                     Registro.anotar(this, parte, "Orden escuchada: $palabras palabras en $ms ms (el texto no se guarda)")
-                    respuesta = "Entendido: $texto"
+                    respuesta = null
                 } else {
                     fallos++
                     ultimaFrase = null
@@ -187,8 +189,11 @@ class JarvisService : Service() {
                 avisarCambio()
                 thread(name = "jarvis-habla") {
                     val inicio = System.currentTimeMillis()
-                    if (respuesta != null) {
-                        val voz = try { Habla.decir(this, respuesta) } catch (e: Exception) { "error: ${e.message}" }
+                    val orden = texto?.takeIf { it.isNotBlank() }?.let { Interprete.interpretar(it) }
+                    val dicho = orden?.let { Acciones.ejecutar(this, it) } ?: respuesta
+                    if (orden != null) ultimaAccion = orden.tipo
+                    if (dicho != null) {
+                        val voz = try { Habla.decir(this, dicho) } catch (e: Exception) { "error: ${e.message}" }
                         Registro.anotar(this, parte, "Respondió con voz $voz en ${System.currentTimeMillis() - inicio} ms")
                     }
                     handler.post {
@@ -320,6 +325,8 @@ class JarvisService : Service() {
         @Volatile var fallos = 0; private set
         /** Última orden entendida: solo en memoria, para mostrarla en pantalla. */
         @Volatile var ultimaFrase: String? = null; private set
+        /** Tipo de la última acción (hora, alarma…), para mostrarlo en pantalla. */
+        @Volatile var ultimaAccion: String? = null; private set
         /** La pantalla principal se suscribe para refrescar el estado. */
         var alCambiar: (() -> Unit)? = null
 
