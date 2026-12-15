@@ -14,7 +14,9 @@ import android.provider.Settings
 import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
+import com.jarvis.asistente.cerebro.Gemini
 import com.jarvis.asistente.clima.Clima
+import com.jarvis.asistente.util.Claves
 import com.jarvis.asistente.despertador.Despertador
 import com.jarvis.asistente.util.Pantalla
 import com.jarvis.asistente.util.Registro
@@ -25,6 +27,7 @@ class AjustesActivity : Activity() {
     private lateinit var ciudad: TextView
     private lateinit var sonido: TextView
     private lateinit var permisos: TextView
+    private lateinit var gemini: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,6 +71,39 @@ class AjustesActivity : Activity() {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
 
+        p.texto("Gemini en la nube (opcional)", tam = 18f, negrita = true)
+        p.texto("Apagado por defecto. Si lo activa y hay internet, las preguntas libres las piensa Gemini (sabe más y está al día) " +
+            "en vez de Gemma; si falla, sigue Gemma. Usa el plan gratuito de Google: lo que se le envía puede usarse para mejorar " +
+            "sus productos. Necesita su propia clave gratuita de aistudio.google.com (menú «Get API key»). " +
+            "La clave se guarda cifrada en el teléfono y nunca va al registro.", tam = 13f)
+        gemini = p.texto("")
+        val campoClave = EditText(this).apply {
+            hint = "Pegue aquí su clave de Gemini"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        p.columna.addView(campoClave)
+        p.boton("Guardar la clave") {
+            val k = campoClave.text.toString().trim()
+            if (k.length < 20) { Toast.makeText(this, "Esa clave parece incompleta", Toast.LENGTH_SHORT).show(); return@boton }
+            Claves.guardar(this, Gemini.CLAVE, k); campoClave.setText("")
+            Registro.anotar(this, "Ajustes", "Clave de Gemini guardada (cifrada)"); refrescar()
+        }
+        p.boton("Activar / desactivar Gemini") {
+            Gemini.activar(this, !Gemini.quiereActivo(this))
+            Registro.anotar(this, "Ajustes", "Gemini ${if (Gemini.quiereActivo(this)) "activado" else "desactivado"}"); refrescar()
+        }
+        p.boton("Compartir con Gemini lo que JARVIS recuerda: sí / no") {
+            Gemini.setCompartirMemoria(this, !Gemini.compartirMemoria(this)); refrescar()
+        }
+        p.boton("Probar Gemini") {
+            thread {
+                val r = try { Gemini.nuevaCharla(); Gemini.pensar(this, "Responde en español, en una frase, como el mayordomo JARVIS. Formato JSON {\"respuesta\":\"...\"}", "Hola, ¿me escuchas?")
+                    .let { "Respondió (${Gemini.ultimoModelo}): $it" } } catch (e: Exception) { "Error: ${e.message}" }
+                runOnUiThread { Toast.makeText(this, r, Toast.LENGTH_LONG).show() }
+            }
+        }
+        p.boton("Borrar la clave de Gemini") { Claves.borrarTodas(this); Gemini.activar(this, false); refrescar() }
+
         p.texto("Probar", tam = 18f, negrita = true)
         p.boton("Probar la alarma en 1 minuto") {
             if (!Despertador.puedeExacta(this)) { Toast.makeText(this, "Falta el permiso de alarmas exactas", Toast.LENGTH_LONG).show(); return@boton }
@@ -86,6 +122,8 @@ class AjustesActivity : Activity() {
         val exacta = getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
         val completa = if (Build.VERSION.SDK_INT >= 34) getSystemService(NotificationManager::class.java).canUseFullScreenIntent() else true
         val sobre = Settings.canDrawOverlays(this)
+        gemini.text = "Gemini: ${if (Gemini.quiereActivo(this)) "ACTIVADO" else "apagado"} · Clave: ${if (Claves.hay(this, Gemini.CLAVE)) "guardada" else "falta"}" +
+            " · Compartir memoria: ${if (Gemini.compartirMemoria(this)) "sí" else "no"}"
         permisos.text = "Alarmas exactas: ${si(exacta)} · Pantalla completa: ${si(completa)} · Mostrar sobre otras apps: ${si(sobre)}"
     }
 

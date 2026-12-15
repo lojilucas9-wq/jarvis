@@ -24,6 +24,7 @@ import android.os.Looper
 import android.service.quicksettings.TileService
 import com.jarvis.asistente.MainActivity
 import com.jarvis.asistente.cerebro.Cerebro
+import com.jarvis.asistente.cerebro.Gemini
 import com.jarvis.asistente.clima.Clima
 import com.jarvis.asistente.ordenes.Acciones
 import com.jarvis.asistente.ordenes.Frases
@@ -223,9 +224,9 @@ class JarvisService : Service() {
             avisarCambio()
             thread(name = "jarvis-accion") {
                 var orden = Interprete.interpretar(texto)
-                if (orden is Orden.Desconocida && Cerebro.disponible(this)) {
+                if (orden is Orden.Desconocida && (Cerebro.disponible(this) || Gemini.activo(this))) {
                     // Las reglas no la entendieron: se la pasa a Gemma.
-                    if (!Cerebro.cargado) try { Habla.decir(this, Frases.unMomento()) } catch (_: Exception) {}
+                    if (!Cerebro.cargado && !Gemini.activo(this)) try { Habla.decir(this, Frases.unMomento()) } catch (_: Exception) {}
                     val bloqueado = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
                     orden = try { Cerebro.pensar(this, texto, bloqueado) } catch (e: Throwable) {
                         Registro.anotar(this, parte, "ERROR del cerebro: ${e.javaClass.simpleName}: ${e.message}")

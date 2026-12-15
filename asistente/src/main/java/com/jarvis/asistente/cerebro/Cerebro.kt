@@ -54,6 +54,7 @@ object Cerebro {
 
     /** Nueva conversación: Gemma olvida lo charlado antes (la memoria local se mantiene). */
     fun nuevaCharla() {
+        Gemini.nuevaCharla()
         thread(name = "jarvis-cerebro-reset") { synchronized(lock) { cerrarConv() } }
     }
 
@@ -107,6 +108,20 @@ object Cerebro {
      * bloqueado no se le cuenta a Gemma lo que hay en la memoria (podría decirlo en voz alta).
      */
     fun pensar(ctx: Context, texto: String, bloqueado: Boolean): Orden {
+        // Gemini (opcional, apagado por defecto): si está activado y hay internet, piensa él.
+        if (Gemini.activo(ctx) && Gemini.conInternet(ctx)) {
+            val t0 = System.currentTimeMillis()
+            try {
+                val sinMemoria = bloqueado || !Gemini.compartirMemoria(ctx)
+                val crudo = Gemini.pensar(ctx, instrucciones(ctx, bloqueado, sinMemoria), texto)
+                val orden = traducir(crudo)
+                Registro.anotar(ctx, PARTE, "Gemini (${Gemini.ultimoModelo}) pensó en ${System.currentTimeMillis() - t0} ms → ${orden.tipo}")
+                if (orden !is Orden.Desconocida) return orden
+            } catch (e: Exception) {
+                Registro.anotar(ctx, PARTE, "Gemini no respondió (${e.message}); uso Gemma")
+            }
+            if (!disponible(ctx)) return Orden.Desconocida
+        }
         synchronized(lock) {
             val e = cargar(ctx)
             ultimoUso = System.currentTimeMillis()
@@ -140,9 +155,10 @@ object Cerebro {
         }
     }
 
-    private fun instrucciones(ctx: Context, bloqueado: Boolean): String {
+    private fun instrucciones(ctx: Context, bloqueado: Boolean, sinMemoria: Boolean = false): String {
         val ahora = SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy, HH:mm", Locale("es", "AR")).format(Date())
         val datos = if (bloqueado) "(el teléfono está bloqueado: no hables de datos personales del señor)"
+            else if (sinMemoria) "(no disponible en este modo)"
             else Memoria.datos(ctx).ifEmpty { listOf("(todavía nada)") }.joinToString("\n") { "- $it" }
         return """
 Eres JARVIS, el mayordomo digital del señor, dentro de su teléfono Android. Hablas español con trato de usted y lo llamas «señor». Tu carácter: mayordomo británico, educado, sereno, leal, con un humor seco y sutil. Tus respuestas se leen en voz alta: una o dos frases cortas, sin listas, sin emojis, sin símbolos.
