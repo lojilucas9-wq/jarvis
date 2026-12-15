@@ -153,8 +153,9 @@ Lo que sabes del señor (te lo pidió recordar):
 $datos
 
 Acciones que puedes hacer en el teléfono (NINGUNA otra):
-hora, fecha, bateria, linterna_encender, linterna_apagar, volumen_subir, volumen_bajar, volumen_nivel (campo "nivel" 0 a 100), temporizador (campo "segundos"), alarma (campos "hora" 0 a 23 y "minuto"), abrir_app (campo "app"), despedida (cuando el señor se despide o no necesita nada más).
-No puedes llamar, enviar mensajes, buscar en internet, ver el clima ni nada fuera de esa lista: si te lo piden, dilo con amabilidad y sin inventar. Nunca digas que hiciste algo que no está en la lista.
+hora, fecha, bateria, linterna_encender, linterna_apagar, volumen_subir, volumen_bajar, volumen_nivel (campo "nivel" 0 a 100), temporizador (campo "segundos"), alarma (campos "hora" 0 a 23 y "minuto"), abrir_app (campo "app"), llamar (campo "contacto": el nombre o apodo tal como lo dijo el señor), whatsapp (campos "contacto" y "mensaje"; prepara el mensaje, no lo envía), despedida (cuando el señor se despide o no necesita nada más).
+Llamar y WhatsApp siempre se confirman con el señor antes de hacerse; tú solo los propones.
+No puedes enviar SMS, buscar en internet, ver el clima ni nada fuera de esa lista: si te lo piden, dilo con amabilidad y sin inventar. Nunca digas que hiciste algo que no está en la lista.
 Las preguntas de cultura general (geografía, historia, ciencia, idiomas, cuentas) contéstalas directamente con lo que sabes. Solo di que no lo sabes cuando se trate de noticias o datos actuales (no tienes internet) o de algo personal del señor que no esté en tu memoria.
 
 Responde SIEMPRE con un único objeto JSON en una sola línea y nada más:
@@ -170,7 +171,9 @@ Señor: poné la música de Spotify → {"accion":"abrir_app","app":"Spotify"}
 Señor: bueno, me voy a dormir → {"accion":"despedida"}
 Señor: ¿cuál es la capital de Japón? → {"accion":"ninguna","respuesta":"Tokio, señor."}
 Señor: ¿cómo estás? → {"accion":"ninguna","respuesta":"Impecable, señor, como siempre. ¿En qué puedo servirle?"}
-Señor: llamá a mi mamá → {"accion":"ninguna","respuesta":"Me temo que todavía no tengo permitido hacer llamadas, señor."}
+Señor: quiero hablar con mi hermano → {"accion":"llamar","contacto":"hermano"}
+Señor: avisale a Juan por WhatsApp que llego tarde → {"accion":"whatsapp","contacto":"Juan","mensaje":"Llego tarde"}
+Señor: mandá un SMS a Pedro → {"accion":"ninguna","respuesta":"Me temo que los SMS no los tengo permitidos, señor; puedo prepararle un WhatsApp."}
 """.trim()
     }
 
@@ -199,6 +202,10 @@ Señor: llamá a mi mamá → {"accion":"ninguna","respuesta":"Me temo que todav
                 if (h != null && h in 0..23 && m in 0..59) Orden.Alarma(h, m) else Orden.Desconocida
             }
             "abrir_app" -> j.optString("app").trim().takeIf { it.isNotEmpty() }?.let { Orden.AbrirApp(it) } ?: Orden.Desconocida
+            "llamar" -> j.optString("contacto").trim().takeIf { it.isNotEmpty() }?.let { Orden.Llamar(it) } ?: Orden.Desconocida
+            "whatsapp" -> j.optString("contacto").trim().takeIf { it.isNotEmpty() }?.let {
+                Orden.WhatsApp(it, j.optString("mensaje").trim().takeIf { m -> m.isNotEmpty() })
+            } ?: Orden.Desconocida
             "despedida" -> Orden.Despedida
             "ninguna", "" -> limpiar(j.optString("respuesta")).takeIf { it.length >= 2 }?.let { Orden.Charla(it.take(400)) } ?: Orden.Desconocida
             // Una acción que no está en la lista: se descarta (aunque traiga una respuesta).

@@ -27,6 +27,10 @@ sealed class Orden(val riesgo: Riesgo, val tipo: String) {
     object QueRecuerdas : Orden(Riesgo.MEDIO, "leer memoria")
     /** que == null: olvidar todo. */
     class Olvidar(val que: String?) : Orden(Riesgo.MEDIO, "olvidar")
+    /** Riesgo alto (etapa 5): JARVIS repite a quién y espera el «sí» antes de hacerlo. */
+    class Llamar(val nombre: String) : Orden(Riesgo.ALTO, "llamar")
+    /** Prepara el mensaje en WhatsApp; el señor es quien toca Enviar. mensaje == null: solo abre el chat. */
+    class WhatsApp(val nombre: String, val mensaje: String?) : Orden(Riesgo.ALTO, "whatsapp")
     /** Respuesta de conversación libre de Gemma (no hace nada en el teléfono). */
     class Charla(val respuesta: String) : Orden(Riesgo.BAJO, "charla")
     object Desconocida : Orden(Riesgo.BAJO, "desconocida")
@@ -61,6 +65,9 @@ object Interprete {
     fun interpretar(texto: String): Orden {
         val t = normalizar(texto)
         fun tiene(vararg p: String) = p.any { Regex("\\b$it\\b").containsMatchIn(t) }
+
+        // Llamadas y WhatsApp (antes que memoria y despedida: el mensaje puede decir «gracias»).
+        contactos(texto, t)?.let { return it }
 
         // Memoria: se mira primero, porque lo que hay que recordar puede contener cualquier palabra.
         memoria(texto, t)?.let { return it }
@@ -105,6 +112,26 @@ object Interprete {
             .find(t)?.let { return Orden.AbrirApp(it.groupValues[1].trim()) }
 
         return Orden.Desconocida
+    }
+
+    /** «llamá a mamá», «mandale un WhatsApp a Juan diciendo que llego tarde». */
+    private fun contactos(original: String, t: String): Orden? {
+        val o = original.trim().replace(Regex("^[¿¡]+"), "").trimEnd('.', '!', '?')
+        Regex("^(?:jarvis,?\\s+)?(?:mand[aá](?:le)?|envi[aá](?:le)?|escrib[ií](?:le)?|escribele|pon[eé]le)\\s+(?:un\\s+)?" +
+            "(?:whatsapp|wasap|guasap|wpp|whats|mensaje(?:\\s+de\\s+whatsapp|\\s+por\\s+whatsapp)?)?\\s*(?:a|para)\\s+(.+?)" +
+            "(?:(?:\\s+(?:dici[eé]ndo(?:le)?|que\\s+dice|que\\s+diga|que)[:,]?|:)\\s+(.+))?$", RegexOption.IGNORE_CASE).find(o)?.let { m ->
+            val nombre = m.groupValues[1].trim().removeSuffix(" por whatsapp").trim()
+            val msg = m.groupValues[2].trim().replace(Regex("^que\\s+", RegexOption.IGNORE_CASE), "")
+                .takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercase() }
+            // «escribile a» sin la palabra WhatsApp/mensaje también vale, pero debe tener nombre.
+            if (nombre.isNotEmpty()) return Orden.WhatsApp(nombre, msg)
+        }
+        Regex("^(?:jarvis )?(?:llama|llamar|llamale|llamalo|llamala|llamame|marca|marcale|marcame|comunicame con|haceme una llamada|hace una llamada)(?: (?:a|al|con))? (.+)$")
+            .find(t)?.let { m ->
+                val nombre = m.groupValues[1].trim()
+                if (nombre.isNotEmpty() && !nombre.startsWith("la atencion")) return Orden.Llamar(nombre)
+            }
+        return null
     }
 
     /** «recordá que…», «¿qué recordás de mí?», «olvidá que…», «olvidá todo». */

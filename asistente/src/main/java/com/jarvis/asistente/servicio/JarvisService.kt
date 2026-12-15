@@ -28,6 +28,7 @@ import com.jarvis.asistente.ordenes.Acciones
 import com.jarvis.asistente.ordenes.Frases
 import com.jarvis.asistente.ordenes.Interprete
 import com.jarvis.asistente.ordenes.Orden
+import com.jarvis.asistente.ordenes.Riesgo
 import com.jarvis.asistente.util.Registro
 import com.jarvis.asistente.voz.Detector
 import com.jarvis.asistente.voz.Habla
@@ -224,11 +225,54 @@ class JarvisService : Service() {
                     }
                 }
                 ultimaAccion = orden.tipo
+                if (orden.riesgo == Riesgo.ALTO) {
+                    // Llamar / WhatsApp: se pregunta y solo se hace con un «sí».
+                    when (val prep = Acciones.preparar(this, orden)) {
+                        is Acciones.Preparacion.Respuesta -> handler.post { hablarYSeguir(prep.texto, seguir = true) }
+                        is Acciones.Preparacion.Pregunta -> preguntarConfirmacion(prep, orden.tipo)
+                    }
+                    return@thread
+                }
                 val dicho = Acciones.ejecutar(this, orden)
                 val cierra = orden is Orden.Despedida || orden is Orden.Cancelar
                 handler.post {
                     if (cierra) { Registro.anotar(this, parte, "Fin de la conversación por despedida"); terminarConversacion(dicho) }
                     else hablarYSeguir(dicho, seguir = true)
+                }
+            }
+        }
+    }
+
+    /**
+     * Confirmación de riesgo alto: dice la pregunta («¿Llamo a María López, señor?») y escucha una vez.
+     * Solo un «sí» claro (sí, dale, confirmo…) ejecuta; cualquier otra cosa o el silencio cancela.
+     * Se llama desde un hilo de trabajo.
+     */
+    private fun preguntarConfirmacion(prep: Acciones.Preparacion.Pregunta, tipo: String) {
+        try { Habla.decir(this, prep.pregunta) } catch (_: Exception) {}
+        handler.post {
+            if (!activo || !atendiendo) return@post
+            val o = oido ?: return@post
+            o.escuchar { texto, _, _ ->
+                if (!activo || !atendiendo) return@escuchar
+                val t = Interprete.normalizar(texto ?: "")
+                val si = t.isNotEmpty() && !Regex("\\bno\\b").containsMatchIn(t) &&
+                    Regex("^(?:jarvis )?(si|sii|sip|dale|ok|okay|okey|claro|confirmo|confirmado|correcto|exacto|adelante|hacelo|hagalo|" +
+                        "llama|llamalo|llamala|llamar|manda|mandalo|mandala|prepara|preparalo|abri|abrilo|perfecto|de acuerdo|afirmativo|por favor)\\b").containsMatchIn(t)
+                if (!si) {
+                    Registro.anotar(this, parte, "$tipo: cancelada (${if (t.isEmpty()) "sin respuesta" else "no dijo «sí»"})")
+                    hablarYSeguir(if (t.isEmpty()) "Lo dejo, señor." else Frases.cancelar(), seguir = true)
+                    return@escuchar
+                }
+                thread(name = "jarvis-confirmada") {
+                    try { Habla.decir(this, prep.antes) } catch (_: Exception) {}
+                    try { prep.hacer() } catch (e: Exception) {
+                        Registro.anotar(this, parte, "$tipo: ERROR ${e.javaClass.simpleName}: ${e.message}")
+                        handler.post { hablarYSeguir("Lo siento, señor, no pude hacerlo.", seguir = true) }
+                        return@thread
+                    }
+                    // Después de llamar o abrir WhatsApp, JARVIS se retira en silencio.
+                    handler.post { Registro.anotar(this, parte, "Fin de la conversación tras $tipo"); terminarConversacion(null) }
                 }
             }
         }

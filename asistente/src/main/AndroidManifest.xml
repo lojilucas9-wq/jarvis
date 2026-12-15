@@ -13,6 +13,9 @@
     <!-- Etapa 3: alarmas y temporizadores (permiso normal) y abrir apps con la app en segundo plano. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Etapa 5: llamar y preparar WhatsApp, siempre con su «sí» -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
 
     <queries>
         <intent>
@@ -32,6 +35,7 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <package android:name="com.whatsapp" />
     </queries>
 
     <application

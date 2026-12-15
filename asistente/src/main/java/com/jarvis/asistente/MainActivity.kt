@@ -2,14 +2,19 @@ package com.jarvis.asistente
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.ContactsContract
 import android.provider.Settings
 import android.os.Handler
 import android.os.Looper
 import android.widget.Button
+import android.widget.EditText
+import android.widget.Toast
+import com.jarvis.asistente.contactos.Contactos
 import android.widget.TextView
 import com.jarvis.asistente.modelos.Modelos
 import com.jarvis.asistente.servicio.JarvisService
@@ -30,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var registro: TextView
     private lateinit var ultima: TextView
     private lateinit var cuenta: TextView
+    private lateinit var listaApodos: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,6 +59,19 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
         p.boton("HyperOS: permitir ventanas emergentes en segundo plano") { abrirPermisosHyperOs() }
+        p.texto("Para llamar y preparar WhatsApp (etapa 5). JARVIS siempre pregunta antes y espera su «sí»:", tam = 13f)
+        p.boton("Dar permisos de contactos y llamadas") {
+            requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE), 2)
+        }
+
+        p.texto("Apodos", tam = 18f, negrita = true)
+        p.texto("Si un contacto está guardado con otro nombre, dele un apodo («mamá», «el jefe»). Se guardan solo en el teléfono.", tam = 13f)
+        listaApodos = p.texto("")
+        p.boton("Agregar apodo") {
+            try { startActivityForResult(Intent(Intent.ACTION_PICK, ContactsContract.Contacts.CONTENT_URI), ELEGIR_CONTACTO) }
+            catch (e: Exception) { Toast.makeText(this, "No se pudo abrir la agenda", Toast.LENGTH_SHORT).show() }
+        }
+        p.boton("Borrar un apodo") { borrarApodo() }
 
         p.texto("Escucha", tam = 18f, negrita = true)
         estadoEscucha = p.texto("")
@@ -66,15 +85,15 @@ class MainActivity : Activity() {
             "y arrastrá el botón «JARVIS». Después de reiniciar el teléfono hay que encenderla de nuevo " +
             "(Android no deja abrir el micrófono solo al arrancar).", tam = 13f)
 
-        p.texto("Prueba de la etapa 4", tam = 18f, negrita = true)
-        p.texto("Necesita el cerebro Gemma descargado (abajo, con Wi-Fi). Decí «Jarvis» y probá frases libres: " +
-            "lo que las reglas no entienden lo piensa Gemma, en el teléfono y sin internet. La primera vez tarda " +
-            "unos segundos en cargar («Un momento, señor»). Marcá si cada respuesta estuvo bien y si tardó menos de 3 s.", tam = 13f)
-        p.texto(listOf("¿Cómo estás, Jarvis?", "Contame un chiste", "Está muy oscuro acá", "No escucho nada, más fuerte",
-            "Avisame cuando pasen diez minutos", "Mañana a las seis tengo que levantarme", "¿Cuál es la capital de Australia?",
-            "Llamá a mi mamá (debe decir que todavía no puede)", "Recordá que mi color favorito es el azul",
-            "¿Cuál es mi color favorito?", "¿Qué recordás de mí?", "Olvidá que mi color favorito es el azul",
-            "Desactivá la alarma (abre el reloj y avisa)", "Bueno, me voy a dormir")
+        p.texto("Prueba de la etapa 5", tam = 18f, negrita = true)
+        p.texto("Antes: dé los permisos de contactos y llamadas, y si quiere cargue un apodo. En cada caso JARVIS " +
+            "repite el nombre y espera su «sí». Pruebe también decir «no» y quedarse callado: no debe hacer nada.", tam = 13f)
+        p.texto(listOf("Llamá a <un contacto> → decí «no» (no debe llamar)", "Llamá a <un contacto> → quedate callado (no debe llamar)",
+            "Llamá a <un contacto> → decí «sí» (llama)", "Llamá a <un apodo, ej. mamá> → «sí»",
+            "Mandale un WhatsApp a <contacto> diciendo que llego tarde → «sí» (queda listo, sin enviar)",
+            "Escribile a <contacto> que ya salgo → «no»", "Quiero hablar con <contacto> (lo entiende Gemma) → «no»",
+            "Llamá a <nombre que no existe> (debe decir que no lo encontró)", "Con el teléfono bloqueado: llamá a <contacto> (debe negarse)",
+            "¿Cuál es la capital de Australia? (ajuste de Gemma)")
             .mapIndexed { i, f -> "${i + 1}. $f" }.joinToString("\n"), tam = 14f)
         cuenta = p.texto("")
         ultima = p.texto("", negrita = true)
@@ -122,11 +141,14 @@ class MainActivity : Activity() {
     private fun encabezado() = "JARVIS ${BuildConfig.VERSION_NAME} · firma ${huellaFirma()}\n"
 
     private fun refrescar() {
+        mostrarApodos()
         val mic = tienePermiso(Manifest.permission.RECORD_AUDIO)
         val notif = tienePermiso(Manifest.permission.POST_NOTIFICATIONS)
         val sobre = Settings.canDrawOverlays(this)
         estadoPermisos.text = "Micrófono: ${if (mic) "concedido" else "falta"} · Notificaciones: ${if (notif) "concedido" else "falta"}" +
-            " · Mostrar sobre otras apps: ${if (sobre) "concedido" else "falta"}"
+            " · Mostrar sobre otras apps: ${if (sobre) "concedido" else "falta"}" +
+            " · Contactos: ${if (tienePermiso(Manifest.permission.READ_CONTACTS)) "concedido" else "falta"}" +
+            " · Llamadas: ${if (tienePermiso(Manifest.permission.CALL_PHONE)) "concedido" else "falta"}"
         estadoEscucha.text = when {
             !JarvisService.activo -> "Apagada."
             JarvisService.microfonoPausado -> "Encendida, micrófono en pausa."
@@ -140,7 +162,7 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
         cuenta.text = "Detecciones de «Jarvis»: ${JarvisService.detecciones} · órdenes entendidas: " +
             "${JarvisService.frasesEntendidas} · sin entender: ${JarvisService.fallos}\n" +
-            "Etapa 4: ${prefs.getInt("bien4", 0)} bien, ${prefs.getInt("mal4", 0)} mal"
+            "Etapa 5: ${prefs.getInt("bien5", 0)} bien, ${prefs.getInt("mal5", 0)} mal"
         ultima.text = when {
             JarvisService.enConversacion -> "En conversación: hablale sin decir «Jarvis». Para terminar: «gracias» o «eso es todo»."
             JarvisService.atendiendo -> "Escuchando tu orden…"
@@ -152,10 +174,10 @@ class MainActivity : Activity() {
 
     private fun marcar(bien: Boolean) {
         val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
-        val k = if (bien) "bien4" else "mal4"
+        val k = if (bien) "bien5" else "mal5"
         val n = prefs.getInt(k, 0) + 1
         prefs.edit().putInt(k, n).apply()
-        Registro.anotar(this, "Etapa 4", "Orden «${JarvisService.ultimaAccion ?: "?"}» marcada como ${if (bien) "funcionó" else "NO funcionó"} (total $k: $n)")
+        Registro.anotar(this, "Etapa 5", "Orden «${JarvisService.ultimaAccion ?: "?"}» marcada como ${if (bien) "funcionó" else "NO funcionó"} (total $k: $n)")
         refrescar()
     }
 
@@ -191,6 +213,43 @@ class MainActivity : Activity() {
         Registro.anotar(this, "Permisos", "Abierta la pantalla de permisos de HyperOS")
     }
 
+    private fun mostrarApodos() {
+        val a = Contactos.apodos(this)
+        listaApodos.text = if (a.isEmpty()) "Sin apodos todavía." else a.entries.sortedBy { it.key }.joinToString("\n") { "«${it.key}» → ${it.value.second}" }
+    }
+
+    @Deprecated("Activity simple: se usa la API clásica")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != ELEGIR_CONTACTO || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        var id = -1L; var nombre = ""
+        try {
+            contentResolver.query(uri, arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY), null, null, null)?.use { c ->
+                if (c.moveToFirst()) { id = c.getLong(0); nombre = c.getString(1) ?: "" }
+            }
+        } catch (_: Exception) {}
+        if (id < 0) { Toast.makeText(this, "No se pudo leer el contacto", Toast.LENGTH_SHORT).show(); return }
+        val campo = EditText(this).apply { hint = "Apodo, por ejemplo: mamá" }
+        AlertDialog.Builder(this).setTitle("Apodo para $nombre").setView(campo)
+            .setPositiveButton("Guardar") { _, _ ->
+                val apodo = campo.text.toString().trim()
+                if (apodo.isNotEmpty()) {
+                    Contactos.guardarApodo(this, apodo, id, nombre)
+                    Registro.anotar(this, "Apodos", "Apodo agregado (total: ${Contactos.apodos(this).size})")
+                    mostrarApodos()
+                }
+            }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun borrarApodo() {
+        val claves = Contactos.apodos(this).keys.sorted()
+        if (claves.isEmpty()) { Toast.makeText(this, "No hay apodos", Toast.LENGTH_SHORT).show(); return }
+        AlertDialog.Builder(this).setTitle("Borrar apodo").setItems(claves.toTypedArray()) { _, i ->
+            Contactos.borrarApodo(this, claves[i]); mostrarApodos()
+        }.show()
+    }
+
     private fun tienePermiso(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
     private fun pedirPermisos() = requestPermissions(
@@ -206,6 +265,8 @@ class MainActivity : Activity() {
     }
 
     /** Primeros 8 caracteres de la huella SHA-256 del certificado: debe ser igual en todas las versiones. */
+    companion object { private const val ELEGIR_CONTACTO = 7 }
+
     private fun huellaFirma(): String = try {
         val info = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
         val cert = info.signingInfo!!.apkContentsSigners.first().toByteArray()

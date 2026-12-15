@@ -8,8 +8,13 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.os.BatteryManager
+import android.net.Uri
+import android.os.Bundle
 import android.provider.AlarmClock
+import android.telecom.TelecomManager
+import android.telephony.PhoneNumberUtils
 import android.provider.Settings
+import com.jarvis.asistente.contactos.Contactos
 import com.jarvis.asistente.memoria.Memoria
 import com.jarvis.asistente.util.Registro
 import java.util.Calendar
@@ -46,6 +51,73 @@ object Acciones {
         }
     }
 
+    /** Resultado de preparar una acción de riesgo alto. */
+    sealed class Preparacion {
+        /** JARVIS pregunta [pregunta]; si el señor dice «sí», dice [antes] y ejecuta [hacer]. */
+        class Pregunta(val pregunta: String, val antes: String, val hacer: () -> Unit) : Preparacion()
+        /** No se puede (falta permiso, no encontró el contacto, teléfono bloqueado…): solo se dice. */
+        class Respuesta(val texto: String) : Preparacion()
+    }
+
+    /**
+     * Riesgo alto (etapa 5): busca el contacto y arma la pregunta de confirmación. Nada se hace
+     * hasta que el servicio oye el «sí». El registro anota solo el tipo, nunca el nombre ni el mensaje.
+     */
+    fun preparar(ctx: Context, o: Orden): Preparacion {
+        if (ctx.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+            Registro.anotar(ctx, PARTE, "${o.tipo}: rechazada, teléfono bloqueado (riesgo ${o.riesgo})")
+            return Preparacion.Respuesta("Señor, desbloquee el teléfono para eso, por favor.")
+        }
+        if (!Contactos.hayPermiso(ctx)) return Preparacion.Respuesta(
+            "Necesito permiso para ver sus contactos, señor. Puede darlo desde mi aplicación.")
+        val nombreDicho = when (o) { is Orden.Llamar -> o.nombre; is Orden.WhatsApp -> o.nombre; else -> "" }
+        val c = try { Contactos.buscar(ctx, nombreDicho) } catch (e: Exception) {
+            Registro.anotar(ctx, PARTE, "${o.tipo}: ERROR al buscar el contacto: ${e.javaClass.simpleName}"); null
+        } ?: run {
+            Registro.anotar(ctx, PARTE, "${o.tipo}: contacto no encontrado")
+            return Preparacion.Respuesta("No encontré a $nombreDicho en sus contactos, señor.")
+        }
+        return when (o) {
+            is Orden.Llamar -> {
+                val tel = c.telefono ?: return Preparacion.Respuesta("${c.nombre} no tiene teléfono guardado, señor.")
+                if (ctx.checkSelfPermission(android.Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED)
+                    return Preparacion.Respuesta("Necesito permiso para hacer llamadas, señor. Puede darlo desde mi aplicación.")
+                Registro.anotar(ctx, PARTE, "llamar: contacto encontrado, esperando confirmación")
+                Preparacion.Pregunta("¿Llamo a ${c.nombre}, señor?", "Llamando a ${c.nombre}, señor.") {
+                    ctx.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", tel, null), Bundle())
+                    Registro.anotar(ctx, PARTE, "llamar: hecha (confirmada)")
+                }
+            }
+            is Orden.WhatsApp -> {
+                if (!puedeAbrir(ctx)) return Preparacion.Respuesta(SIN_PERMISO)
+                val instalado = try { ctx.packageManager.getPackageInfo("com.whatsapp", 0); true } catch (_: Exception) { false }
+                if (!instalado) return Preparacion.Respuesta("No encuentro WhatsApp en el teléfono, señor.")
+                val numero = c.whatsapp ?: c.telefono?.let { numeroInternacional(it) }
+                    ?: return Preparacion.Respuesta("${c.nombre} no tiene teléfono guardado, señor.")
+                Registro.anotar(ctx, PARTE, "whatsapp: contacto encontrado (${if (c.whatsapp != null) "número de WhatsApp" else "número de la agenda"}), esperando confirmación")
+                val pregunta = if (o.mensaje != null) "¿Le preparo a ${c.nombre} este mensaje: ${o.mensaje}?"
+                    else "¿Abro el chat de ${c.nombre} en WhatsApp, señor?"
+                val antes = if (o.mensaje != null) "Mensaje listo para enviar, señor. Solo tiene que tocar Enviar." else "Abriendo el chat, señor."
+                Preparacion.Pregunta(pregunta, antes) {
+                    val url = "https://wa.me/$numero" + (o.mensaje?.let { "?text=" + Uri.encode(it) } ?: "")
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage("com.whatsapp")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    Registro.anotar(ctx, PARTE, "whatsapp: mensaje preparado (confirmado); falta que el señor toque Enviar")
+                }
+            }
+            else -> Preparacion.Respuesta(Frases.noSe())
+        }
+    }
+
+    /** Número de la agenda a formato internacional sin «+», para wa.me. Argentina por defecto. */
+    private fun numeroInternacional(tel: String): String? {
+        val e164 = PhoneNumberUtils.formatNumberToE164(tel, "AR") ?: return tel.filter { it.isDigit() }.takeIf { it.length >= 8 }
+        var d = e164.filter { it.isDigit() }
+        // Celulares de Argentina en WhatsApp: 54 9 + área + número (sin el 15).
+        if (d.startsWith("54") && !d.startsWith("549")) d = "549" + d.substring(2)
+        return d
+    }
+
     private fun hacer(ctx: Context, o: Orden): String = when (o) {
         Orden.Hora -> hora()
         Orden.Fecha -> fecha()
@@ -78,6 +150,7 @@ object Acciones {
             if (n == 0) "No tenía nada anotado sobre eso, señor." else "Olvidado, señor."
         }
         is Orden.Charla -> o.respuesta
+        is Orden.Llamar, is Orden.WhatsApp -> "Eso necesita su confirmación, señor."
         Orden.Desconocida -> Frases.noSe()
     }
 
