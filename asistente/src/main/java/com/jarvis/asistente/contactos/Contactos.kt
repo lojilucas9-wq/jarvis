@@ -70,8 +70,6 @@ object Contactos {
                     palabras.all { p -> ws.any { it == p } } -> 50  // todas las palabras dichas
                     n.startsWith(q) -> 40
                     palabras.all { p -> ws.any { it.startsWith(p) } } -> 30
-                    // Lo dicho trae palabras de más: alcanza con que alguna (de 3+ letras) sea un nombre del contacto.
-                    palabras.any { p -> p.length >= 3 && ws.any { it == p } } -> 10 + palabras.count { p -> ws.any { it == p } }
                     else -> 0
                 }
                 if (puntos > mejorPuntos) { mejorPuntos = puntos; mejor = c.getLong(0) to nombre }
