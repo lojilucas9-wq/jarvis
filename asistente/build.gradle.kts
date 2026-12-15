@@ -60,8 +60,11 @@ android {
 dependencies {
     // Para descomprimir la voz local (tar.bz2).
     implementation("org.apache.commons:commons-compress:1.28.0")
-    // Detector «Jarvis» (openWakeWord con ONNX Runtime).
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.28.0")
+    // Detector «Jarvis» (openWakeWord con ONNX Runtime 1.28.0). sherpa-onnx trae otro ONNX Runtime
+    // (1.28.2) con el mismo nombre de archivo y símbolos de otra versión, que la parte Java de 1.28.0
+    // no puede usar. Por eso la compilación en CI renombra la copia del detector a libortoww.so
+    // (ver compilar-jarvis.yml) y cada uno usa la suya.
+    implementation(files("libs/onnxruntime-oww.aar"))
     // Voz local Piper «Dave» con sherpa-onnx; el AAR lo descarga la compilación en CI.
     implementation(files("libs/sherpa-onnx.aar"))
 }

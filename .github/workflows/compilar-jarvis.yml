@@ -35,6 +35,23 @@ jobs:
             https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-1.13.8.aar
           ls -la asistente/src/main/assets/oww asistente/libs
 
+      - name: ONNX Runtime para el detector, renombrado para convivir con el de sherpa-onnx
+        run: |
+          pip install -q patchelf
+          t="$RUNNER_TEMP/ort"; mkdir -p "$t/aar"
+          curl -fsSL -o "$t/ort.aar" \
+            https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.28.0/onnxruntime-android-1.28.0.aar
+          (cd "$t/aar" && unzip -q ../ort.aar)
+          j="$t/aar/jni"
+          find "$j" -mindepth 1 -maxdepth 1 -type d ! -name arm64-v8a -exec rm -rf {} +
+          mv "$j/arm64-v8a/libonnxruntime.so" "$j/arm64-v8a/libortoww.so"
+          patchelf --page-size 16384 --set-soname libortoww.so "$j/arm64-v8a/libortoww.so"
+          patchelf --page-size 16384 --replace-needed libonnxruntime.so libortoww.so "$j/arm64-v8a/libonnxruntime4j_jni.so"
+          readelf -d "$j/arm64-v8a/libonnxruntime4j_jni.so" | grep NEEDED
+          readelf -d "$j/arm64-v8a/libortoww.so" | grep SONAME
+          (cd "$t/aar" && zip -q -r "$GITHUB_WORKSPACE/asistente/libs/onnxruntime-oww.aar" .)
+          ls -la asistente/libs
+
       - name: Descifrar la firma estable
         env:
           CLAVE: ${{ secrets.JARVIS_FIRMA_CLAVE }}
