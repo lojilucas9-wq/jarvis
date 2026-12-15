@@ -1,0 +1,93 @@
+package com.jarvis.asistente.tele
+
+import android.content.Context
+import android.hardware.ConsumerIrManager
+
+/**
+ * Control del televisor Philips por el infrarrojo del teléfono (el POCO X7 Pro trae emisor IR).
+ * Philips usa sus protocolos propios: RC6 (televisores de los últimos años) y RC5 (los más viejos).
+ * Se prueba RC6 primero; en Ajustes se puede cambiar a RC5 si el televisor no responde.
+ * No hay confirmación del televisor: el infrarrojo solo emite, nunca sabe si la tele lo recibió.
+ */
+object Tele {
+    enum class Tecla(val rc6: Int, val rc5: Int) {
+        ENCENDER(0x0C, 12), VOL_MAS(0x10, 16), VOL_MENOS(0x11, 17), SILENCIO(0x0D, 13),
+        CANAL_MAS(0x4C, 32), CANAL_MENOS(0x4D, 33), FUENTE(0x38, 56), ATRAS(0x0A, 10), OK(0x5C, 87),
+    }
+
+    private const val FRECUENCIA = 36_000
+    private var toggle = false
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("ajustes", Context.MODE_PRIVATE)
+    fun protocolo(ctx: Context) = prefs(ctx).getString("tele_protocolo", "RC6") ?: "RC6"
+    fun setProtocolo(ctx: Context, p: String) = prefs(ctx).edit().putString("tele_protocolo", p).apply()
+
+    fun hayEmisor(ctx: Context): Boolean =
+        (ctx.getSystemService(Context.CONSUMER_IR_SERVICE) as? ConsumerIrManager)?.hasIrEmitter() == true
+
+    /** Envía una tecla [veces] veces (cada vez es una pulsación distinta). */
+    fun enviar(ctx: Context, tecla: Tecla, veces: Int = 1) {
+        repeat(veces.coerceIn(1, 10)) { i ->
+            if (i > 0) Thread.sleep(250)
+            pulsar(ctx, if (protocolo(ctx) == "RC5") tecla.rc5 else tecla.rc6)
+        }
+    }
+
+    /** «canal 13» → 1, 3. */
+    fun canal(ctx: Context, numero: Int) {
+        numero.toString().forEachIndexed { i, d ->
+            if (i > 0) Thread.sleep(350)
+            pulsar(ctx, d.digitToInt()) // las cifras 0–9 tienen el mismo código en RC5 y RC6
+        }
+    }
+
+    private fun pulsar(ctx: Context, comando: Int) {
+        val ir = ctx.getSystemService(Context.CONSUMER_IR_SERVICE) as? ConsumerIrManager
+            ?: throw IllegalStateException("sin infrarrojo")
+        if (!ir.hasIrEmitter()) throw IllegalStateException("sin emisor infrarrojo")
+        toggle = !toggle
+        val patron = if (protocolo(ctx) == "RC5") rc5(0, comando, toggle) else rc6(0, comando, toggle)
+        ir.transmit(FRECUENCIA, patron)
+    }
+
+    /** Arma la lista de duraciones (µs) alternando encendido/apagado, empezando encendido. */
+    private class Armador {
+        private val niveles = mutableListOf<Pair<Boolean, Int>>()
+        fun add(on: Boolean, us: Int) {
+            if (niveles.isNotEmpty() && niveles.last().first == on) niveles[niveles.size - 1] = on to niveles.last().second + us
+            else niveles += on to us
+        }
+        fun patron(finalApagado: Int): IntArray {
+            while (niveles.isNotEmpty() && !niveles.first().first) niveles.removeAt(0)
+            if (niveles.isNotEmpty() && niveles.last().first) niveles += false to finalApagado
+            return niveles.map { it.second }.toIntArray()
+        }
+    }
+
+    /** RC6 modo 0: cabecera 6T+2T, bit de inicio, 3 bits de modo, bit de alternancia doble, 8 de dirección, 8 de comando. */
+    fun rc6(direccion: Int, comando: Int, alterna: Boolean): IntArray {
+        val t = 444
+        val a = Armador()
+        a.add(true, 6 * t); a.add(false, 2 * t)
+        fun bit(v: Boolean, ancho: Int = 1) { if (v) { a.add(true, t * ancho); a.add(false, t * ancho) } else { a.add(false, t * ancho); a.add(true, t * ancho) } }
+        bit(true)
+        repeat(3) { bit(false) }
+        bit(alterna, 2)
+        for (i in 7 downTo 0) bit((direccion shr i) and 1 == 1)
+        for (i in 7 downTo 0) bit((comando shr i) and 1 == 1)
+        return a.patron(6 * t + 20_000)
+    }
+
+    /** RC5: 2 bits de inicio, alternancia, 5 de dirección, 6 de comando (Manchester, 889 µs). */
+    fun rc5(direccion: Int, comando: Int, alterna: Boolean): IntArray {
+        val t = 889
+        val a = Armador()
+        fun bit(v: Boolean) { if (v) { a.add(false, t); a.add(true, t) } else { a.add(true, t); a.add(false, t) } }
+        bit(true)
+        bit(comando < 64) // segundo bit de inicio: 1 para comandos 0–63
+        bit(alterna)
+        for (i in 4 downTo 0) bit((direccion shr i) and 1 == 1)
+        for (i in 5 downTo 0) bit((comando shr i) and 1 == 1)
+        return a.patron(90_000)
+    }
+}

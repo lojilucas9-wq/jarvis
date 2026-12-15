@@ -212,6 +212,8 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName"))) },
             Permiso("Mostrar sobre otras apps", "Para abrir apps, alarmas y temporizadores", Settings.canDrawOverlays(this)) {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) },
+            Permiso("No molestar", "Para el modo noche («buenas noches, Jarvis»)", nm.isNotificationPolicyAccessGranted) {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) },
             // HyperOS no deja que una app sepa si los tiene: se revisan a mano.
             Permiso("Ventanas emergentes de HyperOS", "Permiso propio de Xiaomi", true, manual = true) { abrirPermisosHyperOs() },
             Permiso("Inicio automático y batería", "«Inicio automático» y batería «Sin restricciones»", true, manual = true) { ajustesApp() },

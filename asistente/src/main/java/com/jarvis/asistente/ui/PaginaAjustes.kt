@@ -9,12 +9,15 @@ import com.jarvis.asistente.BuildConfig
 import com.jarvis.asistente.MainActivity
 import com.jarvis.asistente.cerebro.Gemini
 import com.jarvis.asistente.clima.Clima
+import com.jarvis.asistente.tele.Tele
 import com.jarvis.asistente.modelos.Modelos
 import com.jarvis.asistente.servicio.JarvisService
 import com.jarvis.asistente.util.Claves
 import com.jarvis.asistente.util.Registro
 import com.jarvis.asistente.util.Resumen
 import com.jarvis.asistente.voz.Habla
+import com.jarvis.asistente.voz.VozGemini
+import com.jarvis.asistente.ordenes.Frases
 import kotlin.concurrent.thread
 
 /** Pestaña Ajustes: escucha, voz y modelos, Gemini, clima, permisos y registro, en grupos. */
@@ -35,6 +38,37 @@ class PaginaAjustes(private val a: MainActivity) {
         pz.grupo(col, "Voz y modelos", *Modelos.Modelo.entries.mapIndexed { i, m -> filaModelo(m, i == Modelos.Modelo.entries.size - 1) }.toTypedArray())
 
         val hayClave = Claves.hay(a, Gemini.CLAVE)
+        val vg = VozGemini.elegida(a) && hayClave
+        val fijas = Habla.SALUDOS + Frases.SALUDOS_DEL_MOMENTO + Frases.FIJAS
+        val nombreVoz = VozGemini.nombre(a)
+        val descVoz = VozGemini.VOCES.firstOrNull { it.first == nombreVoz }?.second ?: ""
+        pz.grupo(col, "Voz de Gemini",
+            pz.filaLista("Hablar con la voz de Gemini", if (!hayClave) "Falta la clave de Gemini (abajo)" else if (vg) "Si no se puede, habla Dave" else "Apagado: habla Dave",
+                pz.Interruptor(vg, "Usar la voz de Gemini") { si ->
+                    if (si && !Claves.hay(a, Gemini.CLAVE)) { a.aviso("Primero guarde su clave de Gemini."); a.refrescar(); return@Interruptor }
+                    VozGemini.elegir(a, si); Registro.anotar(a, "Ajustes", "Voz de Gemini ${if (si) "activada" else "desactivada"}"); a.refrescar()
+                }, colorSub = if (hayClave) Tema.TEXTO_2 else Tema.CORAL),
+            pz.filaLista("Voz: $nombreVoz", "$descVoz · toque para elegir otra", pz.flecha()) { dialogoVoz() },
+            pz.filaLista("Probar la voz", "Usa 1 de las ~10 frases gratis del día", pz.flecha()) {
+                if (!hayClave) { a.aviso("Primero guarde su clave de Gemini."); return@filaLista }
+                thread {
+                    val t = "Buenas tardes, señor. JARVIS a su servicio."
+                    val pcm = VozGemini.enCache(a, t) ?: VozGemini.generar(a, t, 30_000)
+                    if (pcm == null) a.ui.post { a.aviso(if (VozGemini.sinCuota(a)) "Se terminó la cuota de hoy." else "Gemini no respondió.") }
+                    else { val usaba = VozGemini.elegida(a); VozGemini.elegir(a, true); Habla.decir(a, t); VozGemini.elegir(a, usaba) }
+                }
+            },
+            pz.filaLista("Preparar frases fijas · ${minOf(VozGemini.guardadas(a), fijas.size)} de ${fijas.size}",
+                "Saludos, despedidas… quedan guardadas. Usa ~${(fijas.size + 7) / 8} pedidos del día", pz.flecha()) {
+                if (!hayClave) { a.aviso("Primero guarde su clave de Gemini."); return@filaLista }
+                a.aviso("Preparando frases con la voz $nombreVoz…")
+                thread { VozGemini.prepararFijas(a, fijas) { msg -> a.ui.post { a.aviso(msg); a.refrescar() } } }
+            },
+            pz.filaLista("También frases nuevas", if (VozGemini.tambienNuevas(a)) "La hora, el clima… con Gemini mientras haya cuota (tarda ~2 s más)"
+                else "Solo frases guardadas; lo nuevo lo dice Dave",
+                pz.Interruptor(VozGemini.tambienNuevas(a), "Usar Gemini también en frases nuevas") { si -> VozGemini.setTambienNuevas(a, si); a.refrescar() },
+                ultimo = true))
+
         pz.grupo(col, "Cerebro en la nube",
             pz.filaLista("Usar Gemini", "Gratis · si falla, responde Gemma",
                 pz.Interruptor(Gemini.quiereActivo(a) && hayClave, "Usar Gemini") { si ->
@@ -55,6 +89,21 @@ class PaginaAjustes(private val a: MainActivity) {
                 thread { val t = try { Clima.hoy(a) ?: "Primero elija una ciudad." } catch (e: Exception) { "No se pudo: ${e.message}" }
                     a.ui.post { a.aviso(t) } }
             })
+
+        val emisor = Tele.hayEmisor(a)
+        val proto = Tele.protocolo(a)
+        fun probarTele(tecla: Tele.Tecla) = thread {
+            val r = try { Tele.enviar(a, tecla); null } catch (e: Exception) { "No se pudo: ${e.message}" }
+            if (r != null) a.ui.post { a.aviso(r) }
+        }
+        pz.grupo(col, "Televisor",
+            pz.filaLista("Infrarrojo", if (emisor) "Este teléfono tiene emisor" else "Este teléfono no tiene emisor infrarrojo", pz.listo(emisor),
+                colorSub = if (emisor) Tema.TEXTO_2 else Tema.CORAL),
+            pz.filaLista("Protocolo Philips: $proto", if (proto == "RC6") "El de los televisores de los últimos años. Toque para usar RC5 (más viejos)"
+                else "El de los televisores más viejos. Toque para volver a RC6", pz.flecha()) {
+                Tele.setProtocolo(a, if (proto == "RC6") "RC5" else "RC6"); a.refrescar() },
+            pz.filaLista("Probar: subir volumen", "Apunte el teléfono al televisor", pz.flecha()) { probarTele(Tele.Tecla.VOL_MAS) },
+            pz.filaLista("Probar: encender / apagar", "Si no responde, cambie el protocolo", pz.flecha(), ultimo = true) { probarTele(Tele.Tecla.ENCENDER) })
 
         val perms = a.permisos()
         val necesarios = perms.filter { !it.manual }
@@ -124,6 +173,17 @@ class PaginaAjustes(private val a: MainActivity) {
             }
             .setNegativeButton("Borrar clave") { _, _ -> Claves.borrarTodas(a); Gemini.activar(a, false); a.refrescar() }
             .show()
+    }
+
+    private fun dialogoVoz() {
+        val voces = VozGemini.VOCES
+        val actual = voces.indexOfFirst { it.first == VozGemini.nombre(a) }
+        a.dialogo().setTitle("Voz de Gemini")
+            .setSingleChoiceItems(voces.map { "${it.first} · ${it.second}" }.toTypedArray(), actual) { d, i ->
+                VozGemini.setNombre(a, voces[i].first); d.dismiss(); a.refrescar()
+                a.aviso("Elegida ${voces[i].first}. Pruébela o prepare las frases con esta voz.")
+            }
+            .setNegativeButton("Cancelar", null).show()
     }
 
     private fun dialogoCiudad() {

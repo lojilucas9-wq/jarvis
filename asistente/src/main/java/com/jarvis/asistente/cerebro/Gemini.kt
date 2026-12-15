@@ -40,6 +40,13 @@ object Gemini {
     /** Historial de la conversación en curso (se borra con cada «Jarvis»). */
     private val historial = mutableListOf<Pair<String, String>>()
     @Volatile var ultimoModelo = ""; private set
+    /** Modelos que respondieron 404 (ya no existen): no se vuelven a probar hasta reiniciar la app. */
+    private val inexistentes = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    /** Momento del último fallo: si falló hace poco, conviene tener Gemma cargado de antemano. */
+    @Volatile var ultimoFallo = 0L; private set
+    fun fallaReciente() = System.currentTimeMillis() - ultimoFallo < 30 * 60_000L
+    /** Tiempo total máximo que se espera a Gemini antes de pasar a Gemma. */
+    private const val PLAZO_MS = 6_000L
     fun nuevaCharla() = synchronized(historial) { historial.clear() }
 
     /**
@@ -59,9 +66,13 @@ object Gemini {
             .put("contents", contenidos)
             .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("temperature", 0.6))
         var ultimoError: Exception? = null
+        val limite = System.currentTimeMillis() + PLAZO_MS
         for (modelo in MODELOS) {
+            if (modelo in inexistentes) continue
+            val queda = limite - System.currentTimeMillis()
+            if (queda < 1_500) break
             try {
-                val r = post("https://generativelanguage.googleapis.com/v1beta/models/$modelo:generateContent", clave, cuerpo.toString())
+                val r = post("https://generativelanguage.googleapis.com/v1beta/models/$modelo:generateContent", clave, cuerpo.toString(), queda.toInt())
                 val partes = JSONObject(r).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
                 val salida = (0 until partes.length()).map { partes.getJSONObject(it) }
                     .filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") }.trim()
@@ -71,11 +82,16 @@ object Gemini {
                 return salida
             } catch (e: Codigo) {
                 ultimoError = e
+                if (e.codigo == 404) inexistentes += modelo
                 // 404: ese modelo ya no existe; 429: se terminó la cuota gratuita de ese modelo → probar el siguiente.
-                if (e.codigo != 404 && e.codigo != 429 && e.codigo != 503) throw e
+                if (e.codigo != 404 && e.codigo != 429 && e.codigo != 503) { ultimoFallo = System.currentTimeMillis(); throw e }
+            } catch (e: IOException) {
+                // Sin respuesta a tiempo: no se insiste con otro modelo, se pasa a Gemma.
+                ultimoFallo = System.currentTimeMillis(); throw e
             }
         }
-        throw ultimoError ?: IOException("sin modelos")
+        ultimoFallo = System.currentTimeMillis()
+        throw ultimoError ?: IOException("sin respuesta a tiempo")
     }
 
     class Codigo(val codigo: Int) : IOException("HTTP $codigo")
@@ -83,10 +99,10 @@ object Gemini {
     private fun turno(rol: String, texto: String) =
         JSONObject().put("role", rol).put("parts", JSONArray().put(JSONObject().put("text", texto)))
 
-    private fun post(url: String, clave: String, cuerpo: String): String {
+    private fun post(url: String, clave: String, cuerpo: String, plazo: Int): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = "POST"; c.doOutput = true
-        c.connectTimeout = 6000; c.readTimeout = 12000
+        c.connectTimeout = minOf(3000, plazo); c.readTimeout = plazo
         c.setRequestProperty("Content-Type", "application/json")
         c.setRequestProperty("x-goog-api-key", clave)
         try {

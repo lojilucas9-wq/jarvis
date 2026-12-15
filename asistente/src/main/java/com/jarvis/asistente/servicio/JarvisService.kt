@@ -171,7 +171,7 @@ class JarvisService : Service() {
         // El cerebro local empieza a cargar mientras JARVIS saluda; cada «Jarvis» es una charla nueva.
         Cerebro.nuevaCharla()
         // Con Gemini activo y conexión, Gemma solo se carga si Gemini falla (ahorra ~2 GB y batería).
-        if (!(Gemini.activo(this) && Gemini.conInternet(this))) Cerebro.precargar(this)
+        if (!(Gemini.activo(this) && Gemini.conInternet(this)) || Gemini.fallaReciente()) Cerebro.precargar(this)
         // En lugar del pitido, JARVIS contesta «Sí, señor» (o similar) con la voz Dave.
         // El reconocedor se abre recién cuando termina de hablar, para no escucharse a sí mismo.
         thread(name = "jarvis-saludo") {
@@ -245,10 +245,16 @@ class JarvisService : Service() {
                     return@thread
                 }
                 val dicho = Acciones.ejecutar(this, orden)
-                val cierra = orden is Orden.Despedida || orden is Orden.Cancelar
+                val cierra = orden is Orden.Despedida || orden is Orden.Cancelar || orden is Orden.ModoNoche || orden is Orden.Buscame
+                // Órdenes que ponen sonido (música, tele, apps): JARVIS se retira para no escuchar ese audio como si fueran órdenes.
+                val retira = orden is Orden.MusicaTecla || orden is Orden.MusicaBuscar || orden is Orden.Tele || orden is Orden.AbrirApp
                 handler.post {
-                    if (cierra) { Registro.anotar(this, parte, "Fin de la conversación por despedida"); terminarConversacion(dicho) }
-                    else hablarYSeguir(dicho, seguir = true)
+                    when {
+                        cierra -> { Registro.anotar(this, parte, "Fin de la conversación (${orden.tipo})"); terminarConversacion(dicho.ifEmpty { null }) }
+                        dicho.isEmpty() && retira -> { Registro.anotar(this, parte, "Hecho en silencio; fin de la conversación"); terminarConversacion(null) }
+                        dicho.isEmpty() -> { Registro.anotar(this, parte, "Hecho en silencio"); escucharOrden(true) }
+                        else -> hablarYSeguir(dicho, seguir = true)
+                    }
                 }
             }
         }
@@ -310,6 +316,7 @@ class JarvisService : Service() {
         atendiendo = true
         avisarCambio()
         Registro.anotar(this, parte, "Rutina de despertar${if (respaldo) " (respaldo)" else ""}")
+        Acciones.quitarModoNoche(this)
         Cerebro.nuevaCharla()
         thread(name = "jarvis-despertar") {
             val c = java.util.Calendar.getInstance()

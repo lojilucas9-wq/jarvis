@@ -169,7 +169,7 @@ Lo que sabes del señor (te lo pidió recordar):
 $datos
 
 Acciones que puedes hacer en el teléfono (NINGUNA otra):
-hora, fecha, bateria, linterna_encender, linterna_apagar, volumen_subir, volumen_bajar, volumen_nivel (campo "nivel" 0 a 100), temporizador (campo "segundos"), alarma (campos "hora" 0 a 23 y "minuto"), abrir_app (campo "app"), llamar (campo "contacto": el nombre o apodo tal como lo dijo el señor), whatsapp (campos "contacto" y "mensaje"; prepara el mensaje, no lo envía), clima (el tiempo en su ciudad; campo "dia": 0 hoy, 1 mañana, 2 pasado mañana… hasta 15; campo "dias": 1, o hasta 7 para un pronóstico de varios días seguidos), alarmas_lista (qué alarmas tiene), recordatorio (campos "texto" y, o bien "minutos" desde ahora, o bien "hora" 0 a 23, "minuto" y "manana" true/false), despedida (cuando el señor se despide o no necesita nada más).
+hora, fecha, bateria, linterna_encender, linterna_apagar, volumen_subir, volumen_bajar, volumen_nivel (campo "nivel" 0 a 100), temporizador (campo "segundos"), alarma (campos "hora" 0 a 23 y "minuto"), abrir_app (campo "app"), llamar (campo "contacto": el nombre o apodo tal como lo dijo el señor), whatsapp (campos "contacto" y "mensaje"; prepara el mensaje, no lo envía), clima (el tiempo en su ciudad; campo "dia": 0 hoy, 1 mañana, 2 pasado mañana… hasta 15; campo "dias": 1, o hasta 7 para un pronóstico de varios días seguidos), alarmas_lista (qué alarmas tiene), musica_siguiente, musica_anterior, musica_pausa, musica_seguir, musica_buscar (campos "busqueda": canción, artista o lista; y "app": "spotify", "youtube" o vacío), tele (televisor por infrarrojo; campo "tecla": encender, vol_mas, vol_menos, silencio, canal_mas, canal_menos o fuente; o campo "canal" con el número), modo_noche (el señor se va a dormir), lista_agregar (lista de compras; campo "cosas": lista de textos), lista_leer, buscar_telefono (el señor no encuentra el teléfono), recordatorio (campos "texto" y, o bien "minutos" desde ahora, o bien "hora" 0 a 23, "minuto" y "manana" true/false), despedida (cuando el señor se despide o no necesita nada más).
 Llamar y WhatsApp siempre se confirman con el señor antes de hacerse; tú solo los propones.
 No puedes enviar SMS, buscar en internet ni nada fuera de esa lista: si te lo piden, dilo con amabilidad y sin inventar. Nunca digas que hiciste algo que no está en la lista.
 Las preguntas de cultura general (geografía, historia, ciencia, idiomas, cuentas) contéstalas directamente con lo que sabes. Solo di que no lo sabes cuando se trate de noticias o datos actuales (no tienes internet) o de algo personal del señor que no esté en tu memoria.
@@ -183,10 +183,14 @@ Señor: ponme un temporizador de diez minutos → {"accion":"temporizador","segu
 Señor: está muy oscuro acá → {"accion":"linterna_encender"}
 Señor: no escucho nada, más fuerte → {"accion":"volumen_subir"}
 Señor: despertame mañana a las seis y media → {"accion":"alarma","hora":6,"minuto":30}
-Señor: poné la música de Spotify → {"accion":"abrir_app","app":"Spotify"}
+Señor: abrí Spotify → {"accion":"abrir_app","app":"Spotify"}
+Señor: tengo ganas de escuchar algo de Charly García → {"accion":"musica_buscar","busqueda":"Charly García","app":""}
+Señor: esta canción no me gusta → {"accion":"musica_siguiente"}
+Señor: no se escucha la tele → {"accion":"tele","tecla":"vol_mas"}
+Señor: nos quedamos sin azúcar → {"accion":"lista_agregar","cosas":["Azúcar"]}
 Señor: ¿llevo paraguas? → {"accion":"clima"}
 Señor: no me dejes olvidar el cumpleaños de Ana mañana a las diez → {"accion":"recordatorio","texto":"El cumpleaños de Ana","hora":10,"minuto":0,"manana":true}
-Señor: bueno, me voy a dormir → {"accion":"despedida"}
+Señor: bueno, me voy a la cama → {"accion":"modo_noche"}
 Señor: ¿cuál es la capital de Japón? → {"accion":"ninguna","respuesta":"Tokio, señor."}
 Señor: ¿cómo estás? → {"accion":"ninguna","respuesta":"Impecable, señor, como siempre. ¿En qué puedo servirle?"}
 Señor: quiero hablar con mi hermano → {"accion":"llamar","contacto":"hermano"}
@@ -241,6 +245,21 @@ Señor: mandá un SMS a Pedro → {"accion":"ninguna","respuesta":"Me temo que l
                 }
                 if (texto.isEmpty() || cuando == null) Orden.Desconocida else Orden.Recordatorio(cuando, texto.replaceFirstChar { it.uppercase() })
             }
+            "musica_siguiente" -> Orden.MusicaTecla("siguiente")
+            "musica_anterior" -> Orden.MusicaTecla("anterior")
+            "musica_pausa" -> Orden.MusicaTecla("pausa")
+            "musica_seguir" -> Orden.MusicaTecla("seguir")
+            "musica_buscar" -> j.optString("busqueda").trim().takeIf { it.length >= 2 }?.let {
+                Orden.MusicaBuscar(it, j.optString("app").trim().takeIf { a -> a.isNotEmpty() })
+            } ?: Orden.MusicaTecla("seguir")
+            "tele" -> entero("canal")?.takeIf { it in 0..9999 }?.let { Orden.Tele("canal", canal = it) }
+                ?: j.optString("tecla").trim().lowercase().takeIf { it in setOf("encender", "vol_mas", "vol_menos", "silencio", "canal_mas", "canal_menos", "fuente") }
+                    ?.let { Orden.Tele(it, if (it.startsWith("vol")) 3 else 1) } ?: Orden.Desconocida
+            "modo_noche" -> Orden.ModoNoche
+            "lista_agregar" -> j.optJSONArray("cosas")?.let { a -> (0 until a.length()).map { a.optString(it).trim() }.filter { it.isNotEmpty() } }
+                ?.takeIf { it.isNotEmpty() }?.let { Orden.ListaAgregar(it.take(10)) } ?: Orden.Desconocida
+            "lista_leer" -> Orden.ListaLeer
+            "buscar_telefono" -> Orden.Buscame
             "despedida" -> Orden.Despedida
             "ninguna", "" -> limpiar(j.optString("respuesta")).takeIf { it.length >= 2 }?.let { Orden.Charla(it.take(400)) } ?: Orden.Desconocida
             // Una acción que no está en la lista: se descarta (aunque traiga una respuesta).

@@ -16,25 +16,40 @@ object Frases {
     }
 
     /** Al cerrar la conversación («gracias», «eso es todo», «gracias amigo»). */
-    fun despedida() = una(listOf(
+    val DESPEDIDA = listOf(
         "De nada, señor.", "Cuando quiera, señor.", "A su servicio, señor.", "Para eso estoy, señor.",
-        "Un placer, señor.", "Aquí estaré si me necesita, señor.", "Siempre a su disposición, señor."))
+        "Un placer, señor.", "Aquí estaré si me necesita, señor.", "Siempre a su disposición, señor.")
+    fun despedida() = una(DESPEDIDA)
 
     /** «Nada», «olvidalo». */
-    fun cancelar() = una(listOf("Como diga, señor.", "Entendido, señor.", "Muy bien, señor.", "Sin problema, señor."))
+    val CANCELAR = listOf("Como diga, señor.", "Entendido, señor.", "Muy bien, señor.", "Sin problema, señor.")
+    fun cancelar() = una(CANCELAR)
 
     /** Orden que todavía no sabe cumplir. */
-    fun noSe() = una(listOf(
+    val NOSE = listOf(
         "Disculpe, señor, todavía no sé hacer eso.",
         "Me temo que eso aún no está en mis capacidades, señor.",
-        "Lamento decirle que eso todavía no lo sé hacer, señor."))
+        "Lamento decirle que eso todavía no lo sé hacer, señor.")
+    fun noSe() = una(NOSE)
 
     /** No entendió palabras. */
-    fun anotado() = una(listOf("Anotado, señor.", "Lo recordaré, señor.", "Queda guardado, señor.", "No lo olvidaré, señor."))
+    val ANOTADO = listOf("Anotado, señor.", "Lo recordaré, señor.", "Queda guardado, señor.", "No lo olvidaré, señor.")
+    fun anotado() = una(ANOTADO)
 
-    fun unMomento() = una(listOf("Un momento, señor.", "Permítame pensarlo, señor.", "Déjeme ver, señor."))
+    val ANOTADOLISTA = listOf("Anotado, señor.", "A la lista, señor.", "Agregado, señor.")
+    fun anotadoLista() = una(ANOTADOLISTA)
 
-    fun whatsappListo() = una(listOf("Todo listo, señor.", "Ya está, señor. Revíselo y envíelo cuando quiera.", "Listo para enviar, señor."))
+    val BUENASNOCHES = listOf("Que descanse, señor.", "Buenas noches, señor. Que duerma bien.", "Descanse, señor. Yo me quedo de guardia.")
+    fun buenasNoches() = una(BUENASNOCHES)
+
+    val BUENOSDIAS = listOf("Buenos días, señor.", "Muy buenos días, señor.", "Buenos días, señor. A sus órdenes.")
+    fun buenosDias() = una(BUENOSDIAS)
+
+    val UNMOMENTO = listOf("Un momento, señor.", "Permítame pensarlo, señor.", "Déjeme ver, señor.")
+    fun unMomento() = una(UNMOMENTO)
+
+    val WHATSAPPLISTO = listOf("Todo listo, señor.", "Ya está, señor. Revíselo y envíelo cuando quiera.", "Listo para enviar, señor.")
+    fun whatsappListo() = una(WHATSAPPLISTO)
 
     /** Lo que contesta JARVIS a lo primero que dice el señor al despertar; null si no dijo nada. */
     fun respuestaDespertar(dicho: String?): String? {
@@ -51,7 +66,8 @@ object Frases {
         }
     }
 
-    fun noEntendi() = una(listOf("Disculpe, señor, no le entendí.", "¿Perdón, señor?", "¿Podría repetirlo, señor?"))
+    val NOENTENDI = listOf("Disculpe, señor, no le entendí.", "¿Perdón, señor?", "¿Podría repetirlo, señor?")
+    fun noEntendi() = una(NOENTENDI)
 
     /** Saludo cuando hace rato que no se habla con JARVIS (más de 2 horas). */
     fun saludoDelMomento(): String = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
@@ -59,6 +75,10 @@ object Frases {
         in 12..19 -> "Buenas tardes, señor."
         else -> "Buenas noches, señor."
     }
+
+    /** Frases fijas: con la voz de Gemini se generan una sola vez y quedan guardadas en el teléfono. */
+    val FIJAS: List<String> get() = (DESPEDIDA + CANCELAR + NOSE + ANOTADO + ANOTADOLISTA + BUENASNOCHES + BUENOSDIAS + UNMOMENTO + WHATSAPPLISTO + NOENTENDI +
+        listOf("Aquí estoy, señor.", "Lo dejo, señor.", "Señor, desbloquee el teléfono para eso, por favor.", "Lo siento, señor, no pude hacerlo.")).distinct()
 
     val SALUDOS_DEL_MOMENTO = listOf("Buenos días, señor.", "Buenas tardes, señor.", "Buenas noches, señor.")
 }

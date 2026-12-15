@@ -18,7 +18,10 @@ import com.jarvis.asistente.clima.Clima
 import com.jarvis.asistente.contactos.Contactos
 import com.jarvis.asistente.despertador.Despertador
 import com.jarvis.asistente.despertador.Recordatorios
+import com.jarvis.asistente.lista.Lista
 import com.jarvis.asistente.memoria.Memoria
+import com.jarvis.asistente.musica.Musica
+import com.jarvis.asistente.tele.Tele
 import com.jarvis.asistente.util.Registro
 import java.util.Calendar
 import java.util.Locale
@@ -28,7 +31,8 @@ import java.util.Locale
  * JARVIS no lo puede hacer. Reglas (Fase 1):
  *  - Riesgo bajo: se hace.  - Medio: se hace y se dice qué se hizo.  - Alto: pide confirmación (etapa 5).
  *  - Con el teléfono bloqueado, solo riesgo bajo.
- * Devuelve la frase que JARVIS dirá en voz alta. El registro anota el tipo de acción y el resultado,
+ * Devuelve la frase que JARVIS dirá en voz alta; "" = la orden se cumplió y no hace falta decir nada
+ * (pedido de mat: volumen, abrir apps, música, tele… se hacen sin repetir la acción). El registro anota el tipo de acción y el resultado,
  * nunca lo que dijo el usuario.
  */
 object Acciones {
@@ -160,6 +164,27 @@ object Acciones {
             val n = Memoria.olvidar(ctx, o.que, Interprete::normalizar)
             if (n == 0) "No tenía nada anotado sobre eso, señor." else "Olvidado, señor."
         }
+        is Orden.MusicaTecla -> {
+            Musica.tecla(ctx, when (o.accion) {
+                "siguiente" -> Musica.Tecla.SIGUIENTE; "anterior" -> Musica.Tecla.ANTERIOR
+                "pausa" -> Musica.Tecla.PAUSA; else -> Musica.Tecla.SEGUIR
+            }); ""
+        }
+        is Orden.MusicaBuscar -> musicaBuscar(ctx, o)
+        is Orden.Tele -> tele(ctx, o)
+        Orden.ModoNoche -> modoNoche(ctx)
+        Orden.BuenosDias -> { quitarModoNoche(ctx); Frases.buenosDias() }
+        is Orden.ListaAgregar -> { Lista.agregar(ctx, o.cosas); Frases.anotadoLista() }
+        Orden.ListaLeer -> Lista.items(ctx).let { l ->
+            when {
+                l.isEmpty() -> "La lista está vacía, señor."
+                l.size == 1 -> "En la lista solo hay ${l[0].lowercase()}, señor."
+                else -> "En la lista hay ${l.size} cosas: " + l.dropLast(1).joinToString(", ") { it.lowercase() } + " y ${l.last().lowercase()}."
+            }
+        }
+        is Orden.ListaQuitar -> if (Lista.quitar(ctx, o.cosa) == 0) "Eso no estaba en la lista, señor." else ""
+        Orden.ListaVaciar -> Lista.vaciar(ctx).let { if (it == 0) "La lista ya estaba vacía, señor." else "Lista vaciada, señor." }
+        Orden.Buscame -> { buscame(ctx); "Aquí estoy, señor." }
         is Orden.Charla -> o.respuesta
         is Orden.Llamar, is Orden.WhatsApp -> "Eso necesita su confirmación, señor."
         Orden.Desconocida -> Frases.noSe()
@@ -190,7 +215,7 @@ object Acciones {
             cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
         } ?: return "Este teléfono no tiene linterna disponible, señor."
         cm.setTorchMode(id, encender)
-        return if (encender) "Linterna encendida, señor." else "Linterna apagada, señor."
+        return ""
     }
 
     private fun volumen(ctx: Context, o: Orden.Volumen): String {
@@ -202,8 +227,7 @@ object Acciones {
             else -> (am.getStreamVolume(s) + o.delta * maxOf(1, max / 6)).coerceIn(0, max)
         }
         am.setStreamVolume(s, nuevo, 0)
-        val pct = nuevo * 100 / max
-        return if (pct == 0) "Volumen en silencio, señor." else "Volumen al $pct por ciento, señor."
+        return ""
     }
 
     // ---------------------------------------------------------------- riesgo medio (abren otra app)
@@ -293,7 +317,82 @@ object Acciones {
         if (info.packageName == ctx.packageName) return "Ya estoy abierto, señor."
         val i = pm.getLaunchIntentForPackage(info.packageName) ?: return "No puedo abrir esa aplicación, señor."
         ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return "Abriendo ${elegida.first.loadLabel(pm)}, señor."
+        return ""
+    }
+
+    // ---------------------------------------------------------------- música, tele, noche, buscar
+
+    private fun musicaBuscar(ctx: Context, o: Orden.MusicaBuscar): String {
+        if (!puedeAbrir(ctx)) return SIN_PERMISO
+        val pedida = Musica.paqueteDe(o.app)
+        if (pedida != null && !Musica.instalada(ctx, pedida)) return "No encuentro ${o.app} en el teléfono, señor."
+        val usada = Musica.buscar(ctx, o.busqueda, o.app) ?: return "No tengo Spotify ni YouTube para buscar música, señor."
+        Registro.anotar(ctx, PARTE, "buscar música: enviada a ${when (usada) { Musica.SPOTIFY -> "Spotify"; Musica.YT_MUSIC -> "YouTube Music"; else -> "YouTube" }}")
+        return ""
+    }
+
+    private fun tele(ctx: Context, o: Orden.Tele): String {
+        if (!Tele.hayEmisor(ctx)) return "Este teléfono no tiene emisor infrarrojo, señor."
+        if (o.canal != null) { Tele.canal(ctx, o.canal); return "" }
+        val t = when (o.tecla) {
+            "vol_mas" -> Tele.Tecla.VOL_MAS; "vol_menos" -> Tele.Tecla.VOL_MENOS; "silencio" -> Tele.Tecla.SILENCIO
+            "canal_mas" -> Tele.Tecla.CANAL_MAS; "canal_menos" -> Tele.Tecla.CANAL_MENOS; "fuente" -> Tele.Tecla.FUENTE
+            else -> Tele.Tecla.ENCENDER
+        }
+        Tele.enviar(ctx, t, o.veces)
+        return ""
+    }
+
+    /** «Buenas noches»: no molestar (si hay permiso), pausa la música y dice la próxima alarma. */
+    private fun modoNoche(ctx: Context): String {
+        val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+        val dnd = nm.isNotificationPolicyAccessGranted
+        if (dnd) {
+            nm.setInterruptionFilter(android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+            ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE).edit().putBoolean("noche_dnd", true).apply()
+        }
+        if (Musica.sonando(ctx)) Musica.tecla(ctx, Musica.Tecla.PAUSA)
+        try { linterna(ctx, false) } catch (_: Exception) {}
+        Registro.anotar(ctx, PARTE, "modo noche: ${if (dnd) "no molestar activado" else "sin permiso de no molestar"}")
+        val prox = Despertador.lista(ctx).filter { it.cuando > System.currentTimeMillis() }.minByOrNull { it.cuando }
+        val alarma = if (prox != null) " Su alarma está ${cuandoHablado(prox.cuando)}." else " No tiene alarmas mías para mañana."
+        return Frases.buenasNoches() + alarma
+    }
+
+    /** Deshace el no molestar que puso el modo noche (al despertar o con «buenos días»). */
+    fun quitarModoNoche(ctx: Context) {
+        val p = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+        if (!p.getBoolean("noche_dnd", false)) return
+        p.edit().putBoolean("noche_dnd", false).apply()
+        val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+        if (nm.isNotificationPolicyAccessGranted) nm.setInterruptionFilter(android.app.NotificationManager.INTERRUPTION_FILTER_ALL)
+        Registro.anotar(ctx, PARTE, "modo noche: no molestar desactivado")
+    }
+
+    /** Suena fuerte (tono de alarma) unos 12 s para encontrar el teléfono; después deja el volumen como estaba. */
+    private fun buscame(ctx: Context) {
+        Thread {
+            val am = ctx.getSystemService(AudioManager::class.java)
+            val antes = am.getStreamVolume(AudioManager.STREAM_ALARM)
+            var mp: android.media.MediaPlayer? = null
+            try {
+                Thread.sleep(1800) // que primero se oiga «Aquí estoy, señor»
+                val uri = android.media.RingtoneManager.getActualDefaultRingtoneUri(ctx, android.media.RingtoneManager.TYPE_ALARM)
+                    ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE)
+                am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
+                mp = android.media.MediaPlayer().apply {
+                    setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                    setDataSource(ctx, uri); isLooping = true; prepare(); start()
+                }
+                Thread.sleep(12_000)
+            } catch (e: Exception) {
+                Registro.anotar(ctx, PARTE, "buscar teléfono: ERROR ${e.javaClass.simpleName}")
+            } finally {
+                try { mp?.stop(); mp?.release() } catch (_: Exception) {}
+                am.setStreamVolume(AudioManager.STREAM_ALARM, antes, 0)
+            }
+        }.start()
     }
 
     /** 7:30 → «las 7 y media de la mañana»; 13:00 → «la una de la tarde». */

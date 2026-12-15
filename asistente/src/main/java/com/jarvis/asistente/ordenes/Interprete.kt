@@ -39,6 +39,23 @@ sealed class Orden(val riesgo: Riesgo, val tipo: String) {
     class Llamar(val nombre: String) : Orden(Riesgo.ALTO, "llamar")
     /** Prepara el mensaje en WhatsApp; el señor es quien toca Enviar. mensaje == null: solo abre el chat. */
     class WhatsApp(val nombre: String, val mensaje: String?) : Orden(Riesgo.ALTO, "whatsapp")
+    /** Teclas multimedia: accion = siguiente, anterior, pausa o seguir. Se hace sin decir nada. */
+    class MusicaTecla(val accion: String) : Orden(Riesgo.BAJO, "música $accion")
+    /** Busca y reproduce una canción, artista o lista. app = «spotify», «youtube»… o null (la que haya). */
+    class MusicaBuscar(val busqueda: String, val app: String?) : Orden(Riesgo.MEDIO, "buscar música")
+    /** Televisor por infrarrojo: tecla = encender, vol_mas, vol_menos, silencio, canal_mas, canal_menos, fuente; o canal. */
+    class Tele(val tecla: String, val veces: Int = 1, val canal: Int? = null) : Orden(Riesgo.BAJO, "televisor")
+    /** «Buenas noches, Jarvis»: no molestar, pausa la música y dice la próxima alarma. */
+    object ModoNoche : Orden(Riesgo.BAJO, "modo noche")
+    /** «Buenos días»: quita el no molestar del modo noche. */
+    object BuenosDias : Orden(Riesgo.BAJO, "buenos días")
+    /** Lista de compras (queda solo en el teléfono). */
+    class ListaAgregar(val cosas: List<String>) : Orden(Riesgo.BAJO, "lista agregar")
+    object ListaLeer : Orden(Riesgo.BAJO, "lista leer")
+    class ListaQuitar(val cosa: String) : Orden(Riesgo.BAJO, "lista quitar")
+    object ListaVaciar : Orden(Riesgo.MEDIO, "lista vaciar")
+    /** «¿Dónde estás?»: suena fuerte unos segundos para encontrar el teléfono. */
+    object Buscame : Orden(Riesgo.BAJO, "buscar teléfono")
     /** Respuesta de conversación libre de Gemma (no hace nada en el teléfono). */
     class Charla(val respuesta: String) : Orden(Riesgo.BAJO, "charla")
     object Desconocida : Orden(Riesgo.BAJO, "desconocida")
@@ -107,8 +124,21 @@ object Interprete {
                 "llueve", "hace frio", "hace calor", "como esta el dia", "va a estar el tiempo", "va a estar el dia", "va a hacer frio",
                 "va a hacer calor", "llovera", "hara frio", "hara calor", "tiempo para", "tiempo va a hacer", "lluvia")) return diaDelClima(t)
 
+        // Lista de compras (antes que memoria: «anotá pan» va a la lista; «anotá que…» a la memoria).
+        lista(texto, t)?.let { return it }
+
         // Memoria: se mira primero, porque lo que hay que recordar puede contener cualquier palabra.
         memoria(texto, t)?.let { return it }
+
+        if (Regex("^(?:jarvis )?(?:buenas noches|me voy a dormir|me voy a acostar|hora de dormir|a dormir|modo noche|activa el modo noche)(?: jarvis)?$").containsMatchIn(t)
+            || tiene("me voy a dormir", "modo noche")) return Orden.ModoNoche
+        if (Regex("^(?:jarvis )?(?:buen dia|buenos dias)(?: jarvis)?$").containsMatchIn(t)) return Orden.BuenosDias
+        if (tiene("donde estas", "donde esta el telefono", "donde esta el celular", "donde esta mi telefono", "donde esta mi celular",
+                "busca el telefono", "busca el celular", "no encuentro el telefono", "no encuentro el celular", "hace ruido", "suena fuerte"))
+            return Orden.Buscame
+
+        // Televisor (antes que el volumen del teléfono: «subí el volumen de la tele»).
+        tele(t)?.let { return it }
 
         if (tiene("gracias", "eso es todo", "es todo", "nada mas", "chau", "chao", "hasta luego", "terminamos",
                 "eso seria todo", "listo jarvis", "adios")) return Orden.Despedida
@@ -148,10 +178,83 @@ object Interprete {
         if (tiene("que hora", "hora es", "decime la hora", "dime la hora", "la hora")) return Orden.Hora
         if (tiene("que dia", "que fecha", "fecha", "dia es hoy", "a cuanto estamos")) return Orden.Fecha
 
-        Regex("^(?:jarvis )?(?:abri|abre|abrir|abrime|abreme|abra|lanza|inicia|ejecuta) (?:la app |la aplicacion |el |la )?(.+)$")
+        musica(t)?.let { return it }
+
+        Regex("^(?:jarvis )?(?:abri|abre|abrir|abrime|abreme|abra|lanza|inicia|ejecuta|entra a|entra en|entrame a|entrame en|anda a|ir a|abrite) (?:la app |la aplicacion |el |la |al )?(.+)$")
             .find(t)?.let { return Orden.AbrirApp(it.groupValues[1].trim()) }
 
         return Orden.Desconocida
+    }
+
+    /** «poné el canal 13», «subí el volumen de la tele», «cambiá de canal», «apagá la tele». */
+    private fun tele(t: String): Orden? {
+        val esTele = Regex("\\b(tele|televisor|television|tv|tevé|teve)\\b").containsMatchIn(t)
+        val canal = Regex("\\bcanal\\b").containsMatchIn(t)
+        if (!esTele && !canal) return null
+        fun tiene(vararg p: String) = p.any { Regex("\\b$it\\b").containsMatchIn(t) }
+        Regex("\\bcanal (?:numero )?(\\d{1,4}|[a-z]+(?: y [a-z]+)?)\\b").find(t)?.let { m ->
+            numero(m.groupValues[1])?.let { return Orden.Tele("canal", canal = it) }
+        }
+        val veces = Regex("\\b(\\d+|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez) (?:veces|puntos|rayitas|niveles)\\b").find(t)?.groupValues?.get(1)?.let { numero(it) } ?: 1
+        return when {
+            tiene("volumen", "sonido") && tiene("baja", "bajar", "bajale", "baje", "menos") -> Orden.Tele("vol_menos", if (veces > 1) veces else 3)
+            tiene("volumen", "sonido") || tiene("mas fuerte") -> Orden.Tele("vol_mas", if (veces > 1) veces else 3)
+            tiene("mas bajo") -> Orden.Tele("vol_menos", if (veces > 1) veces else 3)
+            tiene("silencia", "silencio", "mute", "mutea") -> Orden.Tele("silencio")
+            canal && tiene("anterior", "atras", "baja", "bajar", "volve") -> Orden.Tele("canal_menos", veces)
+            canal -> Orden.Tele("canal_mas", veces)
+            tiene("entrada", "fuente", "hdmi", "source") -> Orden.Tele("fuente")
+            tiene("apaga", "apagar", "apagala", "prende", "prender", "prendela", "enciende", "encender", "encendela") -> Orden.Tele("encender")
+            else -> null
+        }
+    }
+
+    /** Música: siguiente, anterior, pausa, seguir; y «poné/reproducí X (en Spotify/YouTube)». */
+    private fun musica(t: String): Orden? {
+        fun tiene(vararg p: String) = p.any { Regex("\\b$it\\b").containsMatchIn(t) }
+        if (tiene("siguiente cancion", "siguiente tema", "proxima cancion", "proximo tema", "otra cancion", "otro tema",
+                "cambia de musica", "cambia la musica", "cambia de cancion", "cambia la cancion", "cambia el tema", "cambiala",
+                "pasa la cancion", "pasa el tema", "pasala", "saltea", "salta la cancion", "salta el tema", "adelanta la cancion", "adelanta el tema")
+            || t in setOf("siguiente", "la siguiente", "otra", "adelanta", "jarvis siguiente", "proxima"))
+            return Orden.MusicaTecla("siguiente")
+        if (tiene("cancion anterior", "tema anterior", "la anterior", "volve a la anterior", "pone la anterior", "volve a poner la anterior"))
+            return Orden.MusicaTecla("anterior")
+        if (tiene("pausa", "pausala", "pausar", "pausa la musica", "para la musica", "para la cancion", "detene la musica",
+                "frena la musica", "apaga la musica", "corta la musica", "quita la musica"))
+            return Orden.MusicaTecla("pausa")
+        if (tiene("reanuda", "reanudar", "segui con la musica", "continua la musica", "segui la musica", "dale play", "pone play", "play")
+            || t in setOf("pone musica", "pone la musica", "pone un poco de musica", "pone algo de musica", "quiero escuchar musica", "musica"))
+            return Orden.MusicaTecla("seguir")
+        val m = Regex("^(?:jarvis )?(?:pone(?:me|nos)?|poneme|reproduci|reproduce|reproducime|toca|tocame|quiero escuchar|quiero oir|hace sonar|busca(?:me)?)" +
+            "(?: (?:la cancion|el tema|la musica|musica|algo|un poco|la lista|el disco|el album|canciones))?(?: de)? (.+?)" +
+            "(?: (?:en|por|desde) (spotify|youtube music|youtube|you tube|yutub))?$").find(t) ?: return null
+        val busqueda = m.groupValues[1].trim()
+        val app = m.groupValues[2].ifEmpty { null }
+        val verbo = t.removePrefix("jarvis ").substringBefore(" ")
+        if (verbo.startsWith("busca") && app == null) return null
+        if (busqueda.length < 2 || busqueda in setOf("musica", "la musica", "algo", "un poco de musica")) return Orden.MusicaTecla("seguir")
+        return Orden.MusicaBuscar(busqueda, app)
+    }
+
+    /** «anotá pan y leche», «agregá café a la lista», «¿qué hay en la lista?», «ya compré el pan», «borrá la lista». */
+    private fun lista(original: String, t: String): Orden? {
+        val enLista = Regex("\\blista\\b").containsMatchIn(t)
+        if (enLista && Regex("\\b(que hay|que tengo|lee|leeme|decime|dime|repasa|como esta|que dice|que falta)\\b").containsMatchIn(t)) return Orden.ListaLeer
+        if (Regex("\\bque (tengo|hay|falta) (que|para) comprar\\b").containsMatchIn(t)) return Orden.ListaLeer
+        if (Regex("^(?:jarvis )?(?:borra|vacia|limpia|elimina) (?:toda )?la lista(?: de (?:compras|las compras|supermercado))?(?: entera| completa)?$").containsMatchIn(t)
+            || Regex("\\bya compre todo\\b").containsMatchIn(t)) return Orden.ListaVaciar
+        Regex("^(?:jarvis )?(?:ya compre|ya tengo) (.+)$").find(t)?.let { return Orden.ListaQuitar(it.groupValues[1].trim()) }
+        if (enLista) Regex("^(?:jarvis )?(?:saca|quita|borra|elimina|tacha) (.+?) de la lista").find(t)?.let { return Orden.ListaQuitar(it.groupValues[1].trim()) }
+        // Agregar: se usa el texto original (conserva mayúsculas y tildes de lo anotado).
+        val o = original.trim().replace(Regex("^[¿¡]+"), "").trimEnd('.', '!', '?')
+        val conLista = Regex("^(?:jarvis,?\\s+)?(?:agreg[aá]|sum[aá]|anot[aá]|pon[eé]|met[eé]|añad[ií]|anade|incluí|inclu[ií])(?:me)?\\s+(.+?)\\s+(?:a|en)\\s+la\\s+lista(?:\\s+de(?:\\s+las)?\\s+(?:compras|supermercado|súper|super))?$", RegexOption.IGNORE_CASE).find(o)
+        val sinLista = Regex("^(?:jarvis,?\\s+)?(?:anot[aá](?:me)?|agreg[aá](?:me)?|hay que comprar|tengo que comprar|necesito comprar|falta comprar|se acab[oó] el|se acab[oó] la|se acabaron las|se acabaron los|se terminó el|se terminó la)\\s+(.+)$", RegexOption.IGNORE_CASE).find(o)
+        val cosas = (conLista ?: sinLista)?.groupValues?.get(1)?.trim() ?: return null
+        // «anotá que…» es para la memoria, no para la lista.
+        if (conLista == null && Regex("^(?:que|de que)\\b", RegexOption.IGNORE_CASE).containsMatchIn(cosas)) return null
+        if (conLista == null && normalizar(o).startsWith("agrega") && !Regex("\\b(comprar|compras)\\b").containsMatchIn(t) && !enLista) return null
+        val items = cosas.split(Regex(",|\\s+y\\s+")).map { it.trim().trimEnd('.') }.filter { it.isNotEmpty() }
+        return if (items.isEmpty()) null else Orden.ListaAgregar(items)
     }
 
     /** «llamá a mamá», «mandale un WhatsApp a Juan diciendo que llego tarde». */

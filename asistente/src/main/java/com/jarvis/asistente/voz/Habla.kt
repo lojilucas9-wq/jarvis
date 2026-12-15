@@ -17,7 +17,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Voz de JARVIS. Principal: Piper «Dave» con sherpa-onnx, sin internet. Respaldo: la voz del
+ * Voz de JARVIS. Opcional: Gemini (frases guardadas y, si queda cuota, frases nuevas). Principal: Piper «Dave» con sherpa-onnx, sin internet. Respaldo: la voz del
  * sistema, si Dave no está descargada o falla. Es un módulo intercambiable (decisión 4 de la Fase 1).
  * [decir] bloquea hasta terminar de hablar: llamarla fuera del hilo principal.
  */
@@ -35,6 +35,7 @@ object Habla {
      */
     @Synchronized
     fun prepararSaludos(ctx: Context): Boolean {
+        app = ctx.applicationContext
         val todos = SALUDOS + com.jarvis.asistente.ordenes.Frases.SALUDOS_DEL_MOMENTO
         if (todos.all { it in saludosListos }) return true
         if (!Modelos.instalado(ctx, Modelos.Modelo.VOZ_DAVE)) return false
@@ -45,8 +46,18 @@ object Habla {
         } catch (_: Throwable) { false }
     }
 
+    /** Contexto de la app, para saber qué voz eligió el señor. */
+    @Volatile private var app: Context? = null
+
+    /** Frase ya guardada con la voz de Gemini (si es la elegida). */
+    private fun deGemini(texto: String): ShortArray? {
+        val c = app ?: return null
+        return if (VozGemini.activa(c)) VozGemini.enCache(c, texto) else null
+    }
+
     /** Dice un saludo al azar ya preparado. Devuelve false si no hay ninguno listo. */
     fun saludo(): Boolean {
+        SALUDOS.shuffled().firstNotNullOfOrNull { deGemini(it) }?.let { reproducirPcm(it, VozGemini.FRECUENCIA); return true }
         val (m, f) = synchronized(this) { SALUDOS.mapNotNull { saludosListos[it] }.randomOrNull() } ?: return false
         reproducir(m, f)
         return true
@@ -54,6 +65,7 @@ object Habla {
 
     /** Dice una frase ya preparada (por ejemplo «Buenas noches, señor.»). false si no está lista. */
     fun preparada(texto: String): Boolean {
+        deGemini(texto)?.let { reproducirPcm(it, VozGemini.FRECUENCIA); return true }
         val (m, f) = synchronized(this) { saludosListos[texto] } ?: return false
         reproducir(m, f)
         return true
@@ -62,6 +74,12 @@ object Habla {
     /** Devuelve qué voz se usó. */
     @Synchronized
     fun decir(ctx: Context, texto: String): String {
+        app = ctx.applicationContext
+        if (VozGemini.activa(ctx)) {
+            val pcm = VozGemini.enCache(ctx, texto)
+                ?: if (VozGemini.tambienNuevas(ctx)) VozGemini.generar(ctx, texto, 5_000) else null
+            if (pcm != null) { reproducirPcm(pcm, VozGemini.FRECUENCIA); return "Gemini" }
+        }
         if (Modelos.instalado(ctx, Modelos.Modelo.VOZ_DAVE)) {
             try {
                 val tts = dave ?: cargarDave(ctx).also { dave = it }
@@ -87,8 +105,10 @@ object Habla {
         return OfflineTts(null, OfflineTtsConfig(model = mc))
     }
 
-    private fun reproducir(muestras: FloatArray, frecuencia: Int) {
-        val pcm = ShortArray(muestras.size) { (muestras[it].coerceIn(-1f, 1f) * 32767).toInt().toShort() }
+    private fun reproducir(muestras: FloatArray, frecuencia: Int) =
+        reproducirPcm(ShortArray(muestras.size) { (muestras[it].coerceIn(-1f, 1f) * 32767).toInt().toShort() }, frecuencia)
+
+    private fun reproducirPcm(pcm: ShortArray, frecuencia: Int) {
         val t = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
