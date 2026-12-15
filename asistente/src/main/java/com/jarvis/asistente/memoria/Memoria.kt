@@ -57,5 +57,8 @@ object Memoria {
         }
     }
 
+    /** Borra un dato exacto (desde la pantalla de memoria). */
+    fun borrar(ctx: Context, dato: String) { synchronized(lock) { guardar(ctx, datos(ctx).filter { it != dato }) } }
+
     fun olvidarTodo(ctx: Context) { synchronized(lock) { archivo(ctx).delete() } }
 }

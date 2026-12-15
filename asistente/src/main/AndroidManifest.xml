@@ -47,9 +47,10 @@
     <application
         android:name=".JarvisApp"
         android:label="JARVIS"
-        android:icon="@android:drawable/ic_btn_speak_now"
+        android:icon="@mipmap/ic_jarvis"
+        android:roundIcon="@mipmap/ic_jarvis"
         android:allowBackup="false"
-        android:theme="@android:style/Theme.DeviceDefault">
+        android:theme="@android:style/Theme.Material.NoActionBar">
         <!-- Gemma en la GPU (OpenCL), si el teléfono lo ofrece -->
         <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
@@ -78,11 +79,6 @@
             android:name=".servicio.JarvisService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
-
-        <activity
-            android:name=".AjustesActivity"
-            android:exported="false"
-            android:label="Ajustes de JARVIS" />
 
         <!-- Pantalla de alarma: aparece encima del bloqueo y enciende la pantalla. -->
         <activity
@@ -117,7 +113,7 @@
         <service
             android:name=".servicio.JarvisTile"
             android:exported="true"
-            android:icon="@android:drawable/ic_btn_speak_now"
+            android:icon="@drawable/ic_jarvis_frente"
             android:label="JARVIS"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>

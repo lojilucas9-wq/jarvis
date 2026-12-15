@@ -94,6 +94,13 @@ object Despertador {
         fuera.size
     }
 
+    /** Quita una alarma por su número (desde la pantalla de alarmas). */
+    fun quitarId(ctx: Context, id: Int) = synchronized(lock) {
+        val l = lista(ctx)
+        l.filter { it.id == id }.forEach { sacar(ctx, it) }
+        guardar(ctx, l.filter { it.id != id })
+    }
+
     /** La alarma sonó: se saca de la lista y se devuelve. */
     fun disparada(ctx: Context, id: Int): Alarma? = synchronized(lock) {
         val l = lista(ctx)

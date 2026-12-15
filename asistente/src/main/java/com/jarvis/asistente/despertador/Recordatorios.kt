@@ -51,6 +51,11 @@ object Recordatorios {
         l += r; guardar(ctx, l); poner(ctx, r); r
     }
 
+    fun quitarId(ctx: Context, id: Int) = synchronized(lock) {
+        ctx.getSystemService(AlarmManager::class.java).cancel(intento(ctx, id))
+        guardar(ctx, lista(ctx).filter { it.id != id })
+    }
+
     fun quitarTodos(ctx: Context): Int = synchronized(lock) {
         val l = lista(ctx)
         l.forEach { ctx.getSystemService(AlarmManager::class.java).cancel(intento(ctx, it.id)) }

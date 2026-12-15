@@ -4,9 +4,13 @@ import android.app.Activity
 import android.os.Bundle
 import android.view.Gravity
 import android.view.WindowManager
-import android.widget.Button
+import android.graphics.drawable.GradientDrawable
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.LinearLayout
-import android.widget.TextView
+import com.jarvis.asistente.ui.Ondas
+import com.jarvis.asistente.ui.Piezas
+import com.jarvis.asistente.ui.Tema
 import com.jarvis.asistente.servicio.JarvisService
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -22,23 +26,33 @@ class SonandoActivity : Activity() {
         // Llegó desde un botón de la notificación: se hace eso y listo.
         if (procesar(intent?.action)) return
 
-        val d = resources.displayMetrics.density
+        val pz = Piezas(this)
+        val respaldo = intent.getBooleanExtra(SonandoService.EXTRA_RESPALDO, false)
+        window.decorView.setBackgroundColor(Tema.FONDO)
+        window.insetsController?.setSystemBarsAppearance(0,
+            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
         val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            setPadding((24 * d).toInt(), (48 * d).toInt(), (24 * d).toInt(), (48 * d).toInt())
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF1A3260.toInt(), Tema.FONDO, Tema.FONDO))
+            setPadding(pz.dp(26), pz.dp(48), pz.dp(26), pz.dp(36))
         }
-        col.addView(TextView(this).apply { text = "JARVIS"; textSize = 20f; gravity = Gravity.CENTER })
-        col.addView(TextView(this).apply {
-            text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()); textSize = 72f; gravity = Gravity.CENTER
-        })
-        col.addView(TextView(this).apply {
-            text = if (intent.getBooleanExtra(SonandoService.EXTRA_RESPALDO, false)) "Alarma de respaldo" else "Buenos días, señor"
-            textSize = 18f; gravity = Gravity.CENTER; setPadding(0, 0, 0, (32 * d).toInt())
-        })
-        col.addView(Button(this).apply { text = "Posponer 10 minutos"; isAllCaps = false; textSize = 18f
-            setOnClickListener { procesar(SonandoService.ACCION_POSPONER) } })
-        col.addView(Button(this).apply { text = "Detener"; isAllCaps = false; textSize = 22f
-            setOnClickListener { procesar(SonandoService.ACCION_DETENER) } })
+        val ahora = Date()
+        col.addView(pz.etiqueta((if (respaldo) "Alarma de respaldo · " else "Alarma · ") +
+            SimpleDateFormat("EEEE d", Locale.forLanguageTag("es-AR")).format(ahora), Tema.ORO).apply { textSize = 12f; letterSpacing = 0.2f })
+        col.addView(pz.texto(SimpleDateFormat("HH:mm", Locale.getDefault()).format(ahora), 92f, Tema.ORO, titulo = true).apply {
+            includeFontPadding = false; gravity = Gravity.CENTER }, pz.lp(arriba = 14))
+        col.addView(Ondas(this), LinearLayout.LayoutParams(pz.dp(230), pz.dp(230)).apply { topMargin = pz.dp(34) })
+        col.addView(pz.texto(if (respaldo) "Por si se volvió a dormir, señor." else "Al detenerla, JARVIS le da los buenos días\ny le cuenta el clima.",
+            15f, Tema.TEXTO_3).apply { gravity = Gravity.CENTER }, pz.lp(arriba = 28))
+        col.addView(android.view.View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        col.addView(pz.botonOro("Detener") { procesar(SonandoService.ACCION_DETENER) }.apply { textSize = 20f },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, pz.dp(64)))
+        col.addView(pz.botonBorde("Posponer 10 minutos", Tema.TEXTO) { procesar(SonandoService.ACCION_POSPONER) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, pz.dp(54)).apply { topMargin = pz.dp(12) })
+        col.setOnApplyWindowInsetsListener { v, ins ->
+            val b = ins.getInsets(WindowInsets.Type.systemBars())
+            v.setPadding(pz.dp(26), b.top + pz.dp(40), pz.dp(26), b.bottom + pz.dp(28)); ins
+        }
         setContentView(col)
         SonandoService.alCambiar = { runOnUiThread { if (!SonandoService.sonando && !isFinishing) finish() } }
     }

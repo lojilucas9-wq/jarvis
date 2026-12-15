@@ -2,261 +2,227 @@ package com.jarvis.asistente
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlarmManager
 import android.app.AlertDialog
+import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Bundle
-import android.provider.ContactsContract
-import android.provider.Settings
 import android.os.Handler
 import android.os.Looper
-import android.widget.Button
+import android.provider.ContactsContract
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import com.jarvis.asistente.contactos.Contactos
-import android.widget.TextView
+import com.jarvis.asistente.despertador.Despertador
 import com.jarvis.asistente.modelos.Modelos
 import com.jarvis.asistente.servicio.JarvisService
-import com.jarvis.asistente.util.Pantalla
+import com.jarvis.asistente.ui.Icono
+import com.jarvis.asistente.ui.PaginaAjustes
+import com.jarvis.asistente.ui.PaginaAlarmas
+import com.jarvis.asistente.ui.PaginaInicio
+import com.jarvis.asistente.ui.PaginaMemoria
+import com.jarvis.asistente.ui.Piezas
+import com.jarvis.asistente.ui.Tema
 import com.jarvis.asistente.util.Registro
-import com.jarvis.asistente.util.Resumen
-import com.jarvis.asistente.voz.Habla
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
+/**
+ * Pantalla principal de JARVIS: cuatro pestañas abajo (Inicio, Alarmas, Memoria, Ajustes),
+ * con el estilo azul marino y dorado de [Tema].
+ */
 class MainActivity : Activity() {
-    private val ui = Handler(Looper.getMainLooper())
+    val ui = Handler(Looper.getMainLooper())
+    lateinit var pz: Piezas
+    private lateinit var contenido: FrameLayout
+    private val botonesNav = ArrayList<Pair<ImageView, TextView>>()
+    private var pestana = 0
+    private var inicio: PaginaInicio? = null
+    var aperturas = 0; private set
+    /** Descargas en curso: texto de progreso por modelo. */
+    val progreso = ConcurrentHashMap<Modelos.Modelo, String>()
     private val descargando = AtomicBoolean(false)
-    private lateinit var estadoEscucha: TextView
-    private lateinit var botonEscucha: Button
-    private lateinit var estadoPermisos: TextView
-    private val estadoModelo = HashMap<Modelos.Modelo, TextView>()
-    private lateinit var registro: TextView
-    private lateinit var ultima: TextView
-    private lateinit var cuenta: TextView
-    private lateinit var listaApodos: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val p = Pantalla(this, "JARVIS")
-
-        // Contador guardado: sirve para comprobar que una actualización conserva los datos.
+        pz = Piezas(this)
         val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
-        val aperturas = prefs.getInt("aperturas", 0) + 1
+        aperturas = prefs.getInt("aperturas", 0) + 1
         prefs.edit().putInt("aperturas", aperturas).apply()
-        val primera = prefs.getString("primera_version", null) ?: BuildConfig.VERSION_NAME.also {
-            prefs.edit().putString("primera_version", it).apply()
-        }
-        p.texto("Versión ${BuildConfig.VERSION_NAME} · firma ${huellaFirma()}", tam = 13f)
-        p.texto("Abriste JARVIS $aperturas ${if (aperturas == 1) "vez" else "veces"}. Instalado por primera vez como versión $primera.", tam = 13f)
+        if (prefs.getString("primera_version", null) == null) prefs.edit().putString("primera_version", BuildConfig.VERSION_NAME).apply()
 
-        p.boton("⚙ Ajustes: ciudad, sonido del despertador y permisos de alarma") {
-            startActivity(Intent(this, AjustesActivity::class.java))
-        }
+        window.decorView.setBackgroundColor(Tema.FONDO)
+        window.insetsController?.setSystemBarsAppearance(0,
+            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
 
-        p.texto("Permisos", tam = 18f, negrita = true)
-        estadoPermisos = p.texto("")
-        p.boton("Dar permisos de micrófono y notificaciones") { pedirPermisos() }
-        p.texto("Para abrir apps, alarmas y temporizadores con la app cerrada, Android pide dos permisos más:", tam = 13f)
-        p.boton("Permitir «Mostrar sobre otras apps»") {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        val raiz = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = Tema.Cuadricula(this@MainActivity) }
+        contenido = FrameLayout(this)
+        raiz.addView(contenido, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        val nav = navegacion()
+        raiz.addView(nav)
+        // La app dibuja detrás de las barras del sistema: se deja el espacio justo arriba y abajo.
+        raiz.setOnApplyWindowInsetsListener { v, ins ->
+            val b = ins.getInsets(WindowInsets.Type.systemBars())
+            v.setPadding(b.left, b.top, b.right, 0)
+            nav.setPadding(0, pz.dp(6), 0, b.bottom + pz.dp(6))
+            ins
         }
-        p.boton("HyperOS: permitir ventanas emergentes en segundo plano") { abrirPermisosHyperOs() }
-        p.texto("Para llamar y preparar WhatsApp (etapa 5). JARVIS siempre pregunta antes y espera su «sí»:", tam = 13f)
-        p.boton("Dar permisos de contactos y llamadas") {
-            requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE), 2)
-        }
-
-        p.texto("Apodos", tam = 18f, negrita = true)
-        p.texto("Si un contacto está guardado con otro nombre, dele un apodo («mamá», «el jefe»). Se guardan solo en el teléfono.", tam = 13f)
-        listaApodos = p.texto("")
-        p.boton("Agregar apodo") {
-            try { startActivityForResult(Intent(Intent.ACTION_PICK, ContactsContract.Contacts.CONTENT_URI), ELEGIR_CONTACTO) }
-            catch (e: Exception) { Toast.makeText(this, "No se pudo abrir la agenda", Toast.LENGTH_SHORT).show() }
-        }
-        p.boton("Borrar un apodo") { borrarApodo() }
-
-        p.texto("Escucha", tam = 18f, negrita = true)
-        estadoEscucha = p.texto("")
-        botonEscucha = p.boton("") {
-            if (JarvisService.activo) JarvisService.apagar(this, "desde la app")
-            else if (!tienePermiso(Manifest.permission.RECORD_AUDIO)) pedirPermisos()
-            else JarvisService.encender(this)
-            ui.postDelayed({ refrescar() }, 400)
-        }
-        p.texto("También podés encenderla desde los ajustes rápidos: bajá la cortina dos veces, tocá el lápiz " +
-            "y arrastrá el botón «JARVIS». Después de reiniciar el teléfono hay que encenderla de nuevo " +
-            "(Android no deja abrir el micrófono solo al arrancar).", tam = 13f)
-
-        p.texto("Uso diario (semana de prueba real)", tam = 18f, negrita = true)
-        p.texto("Use a JARVIS con normalidad. Cuando algo salga mal, toque «✗ No funcionó» enseguida; " +
-            "cuando salga bien algo nuevo, «✓ Funcionó». Cada noche (o al final de la semana) toque " +
-            "«Compartir resumen»: es corto y no tiene contenido privado. Mantenga su alarma de Xiaomi de respaldo.", tam = 13f)
-        cuenta = p.texto("")
-        ultima = p.texto("", negrita = true)
-        p.boton("✓ Funcionó") { marcar(true) }
-        p.boton("✗ No funcionó") { marcar(false) }
-        p.boton("Probar la voz") {
-            thread { val v = Habla.decir(this, "Hola, soy Jarvis. Así suena mi voz."); Registro.anotar(this, "Voz", "Prueba de voz con $v") }
-        }
-
-        p.texto("Modelos", tam = 18f, negrita = true)
-        p.texto("Se descargan una vez y solo con Wi-Fi.", tam = 13f)
-        Modelos.Modelo.entries.forEach { m ->
-            p.texto("${m.titulo} (${m.tamano}, se usa desde la ${m.etapa})", negrita = true)
-            estadoModelo[m] = p.texto("")
-            p.boton("Descargar") { descargar(m) }
-            p.boton("Borrar") {
-                if (descargando.get()) return@boton
-                Modelos.borrar(this, m); Registro.anotar(this, "Modelos", "Borrado: ${m.name}"); refrescar()
-            }
-        }
-
-        p.texto("Registro", tam = 18f, negrita = true)
-        p.texto("Solo anota qué pasó, nunca audio ni contenido privado.", tam = 13f)
-        p.boton("Compartir registro") {
-            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT, encabezado() + Registro.leer(this)), "Compartir registro"))
-        }
-        p.boton("Compartir resumen (por día)") {
-            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT, encabezado() + Resumen.hacer(Registro.leer(this))), "Compartir resumen"))
-        }
-        p.boton("Borrar registro") { Registro.borrar(this); refrescar() }
-        registro = p.texto("", tam = 12f)
-
+        setContentView(raiz)
+        pestana = savedInstanceState?.getInt("pestana") ?: 0
+        mostrar(pestana)
         Registro.anotar(this, "App", "Abierta (versión ${BuildConfig.VERSION_NAME}, apertura $aperturas)")
     }
 
+    override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putInt("pestana", pestana) }
+
     override fun onResume() {
         super.onResume()
-        JarvisService.alCambiar = { ui.post { refrescar() } }
+        JarvisService.alCambiar = { ui.post { if (pestana == 0) inicio?.actualizar() } }
         refrescar()
     }
 
-    override fun onPause() {
-        JarvisService.alCambiar = null
-        super.onPause()
+    override fun onPause() { JarvisService.alCambiar = null; super.onPause() }
+
+    private fun navegacion(): LinearLayout {
+        val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(0xF0071226.toInt()) }
+        val items = listOf(Icono.Tipo.NUCLEO to "Inicio", Icono.Tipo.ALARMA to "Alarmas", Icono.Tipo.MEMORIA to "Memoria", Icono.Tipo.AJUSTES to "Ajustes")
+        items.forEachIndexed { i, (icono, nombre) ->
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                isClickable = true; isFocusable = true; contentDescription = nombre
+                setPadding(0, pz.dp(6), 0, pz.dp(4))
+                setOnClickListener { mostrar(i) }
+            }
+            val img = ImageView(this).apply { setImageDrawable(Icono(icono, Tema.TEXTO_2)) }
+            val txt = TextView(this).apply { text = nombre; textSize = 11f; typeface = Tema.cuerpo(this@MainActivity); gravity = Gravity.CENTER }
+            col.addView(img, LinearLayout.LayoutParams(pz.dp(24), pz.dp(24)))
+            col.addView(txt)
+            botonesNav += img to txt
+            nav.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        // Línea fina arriba de la barra.
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(View(this@MainActivity).apply { setBackgroundColor(0x2EA7B4CC) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1))
+            addView(nav)
+            setBackgroundColor(0xF0071226.toInt())
+        }
     }
 
-    private fun encabezado() = "JARVIS ${BuildConfig.VERSION_NAME} · firma ${huellaFirma()}\n"
-
-    private fun refrescar() {
-        mostrarApodos()
-        val mic = tienePermiso(Manifest.permission.RECORD_AUDIO)
-        val notif = tienePermiso(Manifest.permission.POST_NOTIFICATIONS)
-        val sobre = Settings.canDrawOverlays(this)
-        estadoPermisos.text = "Micrófono: ${if (mic) "concedido" else "falta"} · Notificaciones: ${if (notif) "concedido" else "falta"}" +
-            " · Mostrar sobre otras apps: ${if (sobre) "concedido" else "falta"}" +
-            " · Contactos: ${if (tienePermiso(Manifest.permission.READ_CONTACTS)) "concedido" else "falta"}" +
-            " · Llamadas: ${if (tienePermiso(Manifest.permission.CALL_PHONE)) "concedido" else "falta"}"
-        estadoEscucha.text = when {
-            !JarvisService.activo -> "Apagada."
-            JarvisService.microfonoPausado -> "Encendida, micrófono en pausa."
-            else -> "Escuchando. Audio recibido: ${JarvisService.bloques * 80 / 1000} s (se descarta al instante)."
+    /** Cambia de pestaña. */
+    fun mostrar(i: Int) {
+        pestana = i
+        botonesNav.forEachIndexed { k, (img, txt) ->
+            val c = if (k == i) Tema.ORO else Tema.TEXTO_2
+            (img.drawable as Icono).color(c); txt.setTextColor(c)
         }
-        botonEscucha.text = if (JarvisService.activo) "Apagar escucha" else "Encender escucha"
-        if (!descargando.get()) Modelos.Modelo.entries.forEach { m ->
-            estadoModelo[m]?.text = if (Modelos.instalado(this, m)) "Descargado (${Modelos.ocupaMb(this, m)} MB)."
-                else "No descargado. Espacio libre: ${Modelos.espacioLibreMb(this) / 1000} GB."
-        }
-        val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
-        cuenta.text = "Detecciones de «Jarvis»: ${JarvisService.detecciones} · órdenes entendidas: " +
-            "${JarvisService.frasesEntendidas} · sin entender: ${JarvisService.fallos}\n" +
-            "Semana de prueba: ${prefs.getInt("bienUso", 0)} bien, ${prefs.getInt("malUso", 0)} mal"
-        ultima.text = when {
-            JarvisService.enConversacion -> "En conversación: hablale sin decir «Jarvis». Para terminar: «gracias» o «eso es todo»."
-            JarvisService.atendiendo -> "Escuchando tu orden…"
-            JarvisService.ultimaFrase != null -> "Última orden: «${JarvisService.ultimaFrase}» → ${JarvisService.ultimaAccion ?: "?"}"
-            else -> ""
-        }
-        registro.text = Registro.leer(this).lines().takeLast(40).joinToString("\n")
+        refrescar()
     }
 
-    private fun marcar(bien: Boolean) {
+    /** Vuelve a armar la pestaña visible con los datos actuales. */
+    fun refrescar() {
+        val scrollY = (contenido.getChildAt(0) as? ScrollView)?.scrollY ?: 0
+        val mismaPestana = contenido.tag == pestana
+        if (pestana == 0 && mismaPestana && inicio != null) { inicio?.actualizar(); return }
+        contenido.removeAllViews()
+        val vista = when (pestana) {
+            0 -> PaginaInicio(this).also { inicio = it }.vista()
+            1 -> PaginaAlarmas(this).vista()
+            2 -> PaginaMemoria(this).vista()
+            else -> PaginaAjustes(this).vista()
+        }
+        if (pestana != 0) inicio = null
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; isFillViewport = true; addView(vista) }
+        contenido.addView(scroll)
+        contenido.tag = pestana
+        if (mismaPestana) scroll.post { scroll.scrollTo(0, scrollY) }
+        if (pestana == 0) inicio?.actualizar()
+    }
+
+    fun dialogo() = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+    fun aviso(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
+
+    // ── Escucha ──────────────────────────────────────────────────────────
+
+    fun tocarNucleo() {
+        when {
+            !JarvisService.activo -> encenderEscucha()
+            JarvisService.microfonoPausado -> startService(Intent(this, JarvisService::class.java).setAction(JarvisService.ACCION_REANUDAR))
+            else -> startService(Intent(this, JarvisService::class.java).setAction(JarvisService.ACCION_PAUSAR))
+        }
+        ui.postDelayed({ refrescar() }, 400)
+    }
+
+    fun encenderEscucha() {
+        if (!tienePermiso(Manifest.permission.RECORD_AUDIO)) { pedirPermisos(); return }
+        JarvisService.encender(this)
+        ui.postDelayed({ refrescar() }, 400)
+    }
+
+    fun apagarEscucha() {
+        if (!JarvisService.activo) return
+        JarvisService.apagar(this, "desde la app")
+        aviso("JARVIS apagado. Toque el núcleo para encenderlo.")
+        ui.postDelayed({ refrescar() }, 400)
+    }
+
+    fun marcar(bien: Boolean) {
         val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
         val k = if (bien) "bienUso" else "malUso"
         val n = prefs.getInt(k, 0) + 1
         prefs.edit().putInt(k, n).apply()
         Registro.anotar(this, "Uso", "Orden «${JarvisService.ultimaAccion ?: "?"}» marcada como ${if (bien) "funcionó" else "NO funcionó"} (total $k: $n)")
-        refrescar()
+        aviso(if (bien) "Anotado: funcionó." else "Anotado: no funcionó. Gracias, lo reviso en el resumen.")
     }
 
-    private fun descargar(m: Modelos.Modelo) {
-        val tv = estadoModelo[m] ?: return
-        if (Modelos.instalado(this, m)) { tv.text = "Ya está descargado."; return }
-        if (!Modelos.conWifi(this)) { tv.text = "Conectate a una red Wi-Fi para descargarlo."; return }
-        if (!descargando.compareAndSet(false, true)) { tv.text = "Esperá a que termine la otra descarga."; return }
-        Registro.anotar(this, "Modelos", "Descarga iniciada: ${m.name}")
-        thread(name = "jarvis-descarga") {
-            try {
-                Modelos.descargar(this, m, progreso = { s -> ui.post { tv.text = s } },
-                    alReintentar = { n, motivo -> Registro.anotar(this, "Modelos", "Corte en ${m.name} (intento $n): $motivo; se retoma") })
-                Registro.anotar(this, "Modelos", "Descarga completa: ${m.name} (${Modelos.ocupaMb(this, m)} MB)")
-            } catch (e: Exception) {
-                Registro.anotar(this, "Modelos", "ERROR en la descarga de ${m.name}: ${e.message}")
-                ui.post { tv.text = "Error: ${e.message}. Podés reintentar." }
-            } finally {
-                descargando.set(false)
-                ui.post { refrescar() }
-            }
-        }
+    // ── Permisos ─────────────────────────────────────────────────────────
+
+    class Permiso(val nombre: String, val motivo: String, val ok: Boolean, val manual: Boolean = false, val pedir: () -> Unit)
+
+    fun permisos(): List<Permiso> {
+        val nm = getSystemService(NotificationManager::class.java)
+        val ajustesApp = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+        return listOf(
+            Permiso("Micrófono y notificaciones", "Para escuchar «Jarvis»",
+                tienePermiso(Manifest.permission.RECORD_AUDIO) && tienePermiso(Manifest.permission.POST_NOTIFICATIONS)) { pedirPermisos() },
+            Permiso("Contactos y llamadas", "Para llamar y preparar WhatsApp",
+                tienePermiso(Manifest.permission.READ_CONTACTS) && tienePermiso(Manifest.permission.CALL_PHONE)) {
+                requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE), 2) },
+            Permiso("Alarmas exactas", "Sin esto, la alarma puede sonar tarde",
+                getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) {
+                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))) },
+            Permiso("Alarma a pantalla completa", "Para que aparezca encima del bloqueo", nm.canUseFullScreenIntent()) {
+                startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName"))) },
+            Permiso("Mostrar sobre otras apps", "Para abrir apps, alarmas y temporizadores", Settings.canDrawOverlays(this)) {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) },
+            // HyperOS no deja que una app sepa si los tiene: se revisan a mano.
+            Permiso("Ventanas emergentes de HyperOS", "Permiso propio de Xiaomi", true, manual = true) { abrirPermisosHyperOs() },
+            Permiso("Inicio automático y batería", "«Inicio automático» y batería «Sin restricciones»", true, manual = true) { ajustesApp() },
+        )
     }
 
-    /** HyperOS tiene su propio permiso «Ventanas emergentes en segundo plano»; si no existe esa pantalla, se abren los datos de la app. */
-    private fun abrirPermisosHyperOs() {
-        val miui = Intent("miui.intent.action.APP_PERM_EDITOR")
-            .setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity")
-            .putExtra("extra_pkgname", packageName)
-        try { startActivity(miui) } catch (_: Exception) {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-        }
-        Registro.anotar(this, "Permisos", "Abierta la pantalla de permisos de HyperOS")
-    }
+    fun permisosFaltantes() = permisos().count { !it.ok }
 
-    private fun mostrarApodos() {
-        val a = Contactos.apodos(this)
-        listaApodos.text = if (a.isEmpty()) "Sin apodos todavía." else a.entries.sortedBy { it.key }.joinToString("\n") { "«${it.key}» → ${it.value.second}" }
-    }
+    fun tienePermiso(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
-    @Deprecated("Activity simple: se usa la API clásica")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != ELEGIR_CONTACTO || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
-        var id = -1L; var nombre = ""
-        try {
-            contentResolver.query(uri, arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY), null, null, null)?.use { c ->
-                if (c.moveToFirst()) { id = c.getLong(0); nombre = c.getString(1) ?: "" }
-            }
-        } catch (_: Exception) {}
-        if (id < 0) { Toast.makeText(this, "No se pudo leer el contacto", Toast.LENGTH_SHORT).show(); return }
-        val campo = EditText(this).apply { hint = "Apodo, por ejemplo: mamá" }
-        AlertDialog.Builder(this).setTitle("Apodo para $nombre").setView(campo)
-            .setPositiveButton("Guardar") { _, _ ->
-                val apodo = campo.text.toString().trim()
-                if (apodo.isNotEmpty()) {
-                    Contactos.guardarApodo(this, apodo, id, nombre)
-                    Registro.anotar(this, "Apodos", "Apodo agregado (total: ${Contactos.apodos(this).size})")
-                    mostrarApodos()
-                }
-            }.setNegativeButton("Cancelar", null).show()
-    }
-
-    private fun borrarApodo() {
-        val claves = Contactos.apodos(this).keys.sorted()
-        if (claves.isEmpty()) { Toast.makeText(this, "No hay apodos", Toast.LENGTH_SHORT).show(); return }
-        AlertDialog.Builder(this).setTitle("Borrar apodo").setItems(claves.toTypedArray()) { _, i ->
-            Contactos.borrarApodo(this, claves[i]); mostrarApodos()
-        }.show()
-    }
-
-    private fun tienePermiso(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
-
-    private fun pedirPermisos() = requestPermissions(
-        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1)
+    fun pedirPermisos() = requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1)
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
@@ -267,13 +233,123 @@ class MainActivity : Activity() {
         refrescar()
     }
 
-    /** Primeros 8 caracteres de la huella SHA-256 del certificado: debe ser igual en todas las versiones. */
-    companion object { private const val ELEGIR_CONTACTO = 7 }
+    /** HyperOS tiene su propio permiso «Ventanas emergentes en segundo plano»; si no existe esa pantalla, se abren los datos de la app. */
+    fun abrirPermisosHyperOs() {
+        val miui = Intent("miui.intent.action.APP_PERM_EDITOR")
+            .setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity")
+            .putExtra("extra_pkgname", packageName)
+        try { startActivity(miui) } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }
+        Registro.anotar(this, "Permisos", "Abierta la pantalla de permisos de HyperOS")
+    }
 
-    private fun huellaFirma(): String = try {
+    // ── Modelos ──────────────────────────────────────────────────────────
+
+    fun descargar(m: Modelos.Modelo) {
+        if (!Modelos.conWifi(this)) { aviso("Conéctese a una red Wi-Fi para descargarlo."); return }
+        if (!descargando.compareAndSet(false, true)) { aviso("Espere a que termine la otra descarga."); return }
+        Registro.anotar(this, "Modelos", "Descarga iniciada: ${m.name}")
+        progreso[m] = "Empezando…"; refrescar()
+        thread(name = "jarvis-descarga") {
+            try {
+                Modelos.descargar(this, m, progreso = { s -> progreso[m] = s; ui.post { refrescar() } },
+                    alReintentar = { n, motivo -> Registro.anotar(this, "Modelos", "Corte en ${m.name} (intento $n): $motivo; se retoma") })
+                Registro.anotar(this, "Modelos", "Descarga completa: ${m.name} (${Modelos.ocupaMb(this, m)} MB)")
+                progreso.remove(m)
+            } catch (e: Exception) {
+                Registro.anotar(this, "Modelos", "ERROR en la descarga de ${m.name}: ${e.message}")
+                progreso[m] = "Error: ${e.message}. Toque para reintentar."
+            } finally {
+                descargando.set(false)
+                ui.post { refrescar() }
+            }
+        }
+    }
+
+    // ── Apodos, sonido y otras pantallas del sistema ──────────────────────
+
+    fun elegirContacto() = try { startActivityForResult(Intent(Intent.ACTION_PICK, ContactsContract.Contacts.CONTENT_URI), ELEGIR_CONTACTO) }
+        catch (_: Exception) { aviso("No se pudo abrir la agenda") }
+
+    fun elegirSonido() {
+        dialogo().setTitle("Sonido del despertador").setItems(arrayOf("Un tono de alarma", "Una canción del teléfono", "El tono del teléfono")) { _, i ->
+            when (i) {
+                0 -> startActivityForResult(Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+                    .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                    .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                    .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Despertador.sonido(this)), ELEGIR_TONO)
+                1 -> startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"), ELEGIR_CANCION)
+                else -> { Despertador.elegirSonido(this, null, null); Registro.anotar(this, "Ajustes", "Sonido del despertador cambiado"); refrescar() }
+            }
+        }.show()
+    }
+
+    @Deprecated("Activity simple: se usa la API clásica")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+        when (requestCode) {
+            ELEGIR_CONTACTO -> apodoPara(data.data ?: return)
+            ELEGIR_TONO -> {
+                val uri: Uri? = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+                val nombre = uri?.let { try { RingtoneManager.getRingtone(this, it)?.getTitle(this) } catch (_: Exception) { null } } ?: "Tono elegido"
+                Despertador.elegirSonido(this, uri, nombre)
+                Registro.anotar(this, "Ajustes", "Sonido del despertador cambiado")
+            }
+            ELEGIR_CANCION -> {
+                val uri = data.data ?: return
+                try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+                var nombre = "Canción elegida"
+                try { contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) nombre = c.getString(0) } } catch (_: Exception) {}
+                Despertador.elegirSonido(this, uri, nombre)
+                Registro.anotar(this, "Ajustes", "Sonido del despertador cambiado")
+            }
+        }
+        refrescar()
+    }
+
+    private fun apodoPara(uri: Uri) {
+        var id = -1L; var nombre = ""
+        try {
+            contentResolver.query(uri, arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY), null, null, null)?.use { c ->
+                if (c.moveToFirst()) { id = c.getLong(0); nombre = c.getString(1) ?: "" }
+            }
+        } catch (_: Exception) {}
+        if (id < 0) { aviso("No se pudo leer el contacto"); return }
+        val campo = EditText(this).apply { hint = "Apodo, por ejemplo: mamá" }
+        dialogo().setTitle("Apodo para $nombre").setView(marcoCampo(campo))
+            .setPositiveButton("Guardar") { _, _ ->
+                val apodo = campo.text.toString().trim()
+                if (apodo.isNotEmpty()) {
+                    Contactos.guardarApodo(this, apodo, id, nombre)
+                    Registro.anotar(this, "Apodos", "Apodo agregado (total: ${Contactos.apodos(this).size})")
+                    refrescar()
+                }
+            }.setNegativeButton("Cancelar", null).show()
+    }
+
+    /** Un campo de texto con márgenes, para los diálogos. */
+    fun marcoCampo(campo: EditText) = FrameLayout(this).apply {
+        setPadding(pz.dp(22), pz.dp(8), pz.dp(22), 0); addView(campo)
+    }
+
+    fun compartir(titulo: String, texto: String) = startActivity(Intent.createChooser(
+        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "${encabezado()}$texto"), titulo))
+
+    fun encabezado() = "JARVIS ${BuildConfig.VERSION_NAME} · firma ${huellaFirma()}\n"
+
+    /** Primeros 8 caracteres de la huella SHA-256 del certificado: debe ser igual en todas las versiones. */
+    fun huellaFirma(): String = try {
         val info = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
         val cert = info.signingInfo!!.apkContentsSigners.first().toByteArray()
         val h = MessageDigest.getInstance("SHA-256").digest(cert).joinToString("") { "%02X".format(it) }.take(8)
         if (BuildConfig.FIRMA_ESTABLE) h else "$h (temporal)"
     } catch (e: Exception) { "?" }
+
+    companion object {
+        private const val ELEGIR_CONTACTO = 7
+        private const val ELEGIR_TONO = 8
+        private const val ELEGIR_CANCION = 9
+    }
 }

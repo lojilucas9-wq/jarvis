@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ícono de JARVIS: el núcleo dorado (anillos y centro) sobre azul marino. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M54,26a28,28 0 1,1 0,56a28,28 0 1,1 0,-56"
+        android:strokeColor="#E9B949" android:strokeWidth="2.2" android:strokeAlpha="0.35" android:fillColor="#00000000"/>
+    <path android:pathData="M54,26a28,28 0 0,1 26.6,19.3"
+        android:strokeColor="#E9B949" android:strokeWidth="3" android:strokeLineCap="round" android:fillColor="#00000000"/>
+    <path android:pathData="M54,82a28,28 0 0,1 -26.6,-19.3"
+        android:strokeColor="#E9B949" android:strokeWidth="3" android:strokeLineCap="round" android:fillColor="#00000000"/>
+    <path android:pathData="M54,36a18,18 0 1,1 0,36a18,18 0 1,1 0,-36"
+        android:strokeColor="#E9B949" android:strokeWidth="1.4" android:strokeAlpha="0.6" android:fillColor="#00000000"/>
+    <path android:pathData="M54,46a8,8 0 1,1 0,16a8,8 0 1,1 0,-16" android:fillColor="#F5D27A"/>
+</vector>
