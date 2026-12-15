@@ -20,6 +20,7 @@ import com.jarvis.asistente.modelos.Modelos
 import com.jarvis.asistente.servicio.JarvisService
 import com.jarvis.asistente.util.Pantalla
 import com.jarvis.asistente.util.Registro
+import com.jarvis.asistente.util.Resumen
 import com.jarvis.asistente.voz.Habla
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
@@ -89,18 +90,10 @@ class MainActivity : Activity() {
             "y arrastrá el botón «JARVIS». Después de reiniciar el teléfono hay que encenderla de nuevo " +
             "(Android no deja abrir el micrófono solo al arrancar).", tam = 13f)
 
-        p.texto("Prueba de la etapa 6", tam = 18f, negrita = true)
-        p.texto("Antes: en Ajustes elija su ciudad y el sonido, y dé los permisos de alarmas exactas y pantalla completa. " +
-            "Mantenga su alarma de Xiaomi de respaldo hasta que confiemos en esta.", tam = 13f)
-        p.texto(listOf("Ajustes → «Probar la alarma en 1 minuto», bloquee el teléfono y espere",
-            "Al sonar: Detener → Dave saluda → responda «buenos días, Jarvis» → le dice el clima",
-            "Después: «¿qué alarmas tengo?» (debe estar la de respaldo) → «quitá la alarma»",
-            "«Despertame a las 7» → «¿qué alarmas tengo?» → «quitá la alarma de las 7»",
-            "Posponer: otra alarma de prueba y tocar «Posponer 10 minutos»",
-            "«¿Cómo está el clima?»", "«Recordame en 2 minutos sacar la ropa» (espere el aviso)",
-            "«Recordame mañana a las 9 llamar al médico» → «¿qué recordatorios tengo?» → «borrá los recordatorios»",
-            "«Avisame en 1 minuto» (temporizador del Reloj)", "Una alarma real para mañana, con el teléfono bloqueado toda la noche")
-            .mapIndexed { i, f -> "${i + 1}. $f" }.joinToString("\n"), tam = 14f)
+        p.texto("Uso diario (semana de prueba real)", tam = 18f, negrita = true)
+        p.texto("Use a JARVIS con normalidad. Cuando algo salga mal, toque «✗ No funcionó» enseguida; " +
+            "cuando salga bien algo nuevo, «✓ Funcionó». Cada noche (o al final de la semana) toque " +
+            "«Compartir resumen»: es corto y no tiene contenido privado. Mantenga su alarma de Xiaomi de respaldo.", tam = 13f)
         cuenta = p.texto("")
         ultima = p.texto("", negrita = true)
         p.boton("✓ Funcionó") { marcar(true) }
@@ -126,6 +119,10 @@ class MainActivity : Activity() {
         p.boton("Compartir registro") {
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(Intent.EXTRA_TEXT, encabezado() + Registro.leer(this)), "Compartir registro"))
+        }
+        p.boton("Compartir resumen (por día)") {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, encabezado() + Resumen.hacer(Registro.leer(this))), "Compartir resumen"))
         }
         p.boton("Borrar registro") { Registro.borrar(this); refrescar() }
         registro = p.texto("", tam = 12f)
@@ -168,7 +165,7 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
         cuenta.text = "Detecciones de «Jarvis»: ${JarvisService.detecciones} · órdenes entendidas: " +
             "${JarvisService.frasesEntendidas} · sin entender: ${JarvisService.fallos}\n" +
-            "Etapa 6: ${prefs.getInt("bien6", 0)} bien, ${prefs.getInt("mal6", 0)} mal"
+            "Semana de prueba: ${prefs.getInt("bienUso", 0)} bien, ${prefs.getInt("malUso", 0)} mal"
         ultima.text = when {
             JarvisService.enConversacion -> "En conversación: hablale sin decir «Jarvis». Para terminar: «gracias» o «eso es todo»."
             JarvisService.atendiendo -> "Escuchando tu orden…"
@@ -180,10 +177,10 @@ class MainActivity : Activity() {
 
     private fun marcar(bien: Boolean) {
         val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
-        val k = if (bien) "bien6" else "mal6"
+        val k = if (bien) "bienUso" else "malUso"
         val n = prefs.getInt(k, 0) + 1
         prefs.edit().putInt(k, n).apply()
-        Registro.anotar(this, "Etapa 6", "Orden «${JarvisService.ultimaAccion ?: "?"}» marcada como ${if (bien) "funcionó" else "NO funcionó"} (total $k: $n)")
+        Registro.anotar(this, "Uso", "Orden «${JarvisService.ultimaAccion ?: "?"}» marcada como ${if (bien) "funcionó" else "NO funcionó"} (total $k: $n)")
         refrescar()
     }
 

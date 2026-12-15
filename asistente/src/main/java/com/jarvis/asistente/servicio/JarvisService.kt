@@ -92,6 +92,7 @@ class JarvisService : Service() {
         pitido = try { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) } catch (_: Exception) { null }
         abrirMicrofono()
         Registro.anotar(this, parte, "ENCENDIDA. ${bateria()}")
+        Vigia.encendida(this)
         handler.postDelayed(latido, LATIDO_MS)
         handler.removeCallbacks(revisarCerebro)
         handler.postDelayed(revisarCerebro, 60_000)
@@ -169,7 +170,8 @@ class JarvisService : Service() {
         avisarCambio()
         // El cerebro local empieza a cargar mientras JARVIS saluda; cada «Jarvis» es una charla nueva.
         Cerebro.nuevaCharla()
-        Cerebro.precargar(this)
+        // Con Gemini activo y conexión, Gemma solo se carga si Gemini falla (ahorra ~2 GB y batería).
+        if (!(Gemini.activo(this) && Gemini.conInternet(this))) Cerebro.precargar(this)
         // En lugar del pitido, JARVIS contesta «Sí, señor» (o similar) con la voz Dave.
         // El reconocedor se abre recién cuando termina de hablar, para no escucharse a sí mismo.
         thread(name = "jarvis-saludo") {
@@ -411,6 +413,7 @@ class JarvisService : Service() {
 
     private fun apagar(motivo: String) {
         Registro.anotar(this, parte, "APAGADA ($motivo). ${bateria()}")
+        Vigia.apagadaAPedido(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -480,6 +483,7 @@ class JarvisService : Service() {
     }
 
     override fun onDestroy() {
+        if (activo && Vigia.debeEscuchar(this)) Registro.anotar(this, parte, "Se cerró sin que la apagaran (lo cerró el sistema)")
         handler.removeCallbacksAndMessages(null)
         oido?.cancelar(); oido = null
         cerrarMicrofono()

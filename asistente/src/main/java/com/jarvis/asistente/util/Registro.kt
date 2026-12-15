@@ -13,7 +13,7 @@ import java.util.Locale
  */
 object Registro {
     private val formato = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-    private const val MAX_BYTES = 512 * 1024
+    private const val MAX_BYTES = 1024 * 1024
 
     private fun archivo(ctx: Context) = File(ctx.filesDir, "registro.txt")
 

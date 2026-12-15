@@ -9,12 +9,17 @@ import android.content.Context
 import android.content.Intent
 import com.jarvis.asistente.MainActivity
 import com.jarvis.asistente.servicio.JarvisService
+import com.jarvis.asistente.servicio.Vigia
 import com.jarvis.asistente.util.Registro
 
-/** Recibe la hora de las alarmas y recordatorios, y el reinicio del teléfono (para reprogramarlos). */
+/**
+ * Recibe la hora de las alarmas, recordatorios y del vigía. No es exportado: ninguna otra app
+ * puede hacerlo sonar ni hablar. El reinicio del teléfono llega por [ArranqueReceiver].
+ */
 class AlarmaReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         when (intent.action) {
+            Vigia.ACCION -> Vigia.revisar(ctx, "cierre")
             Despertador.ACCION_SONAR -> {
                 val a = Despertador.disparada(ctx, intent.getIntExtra(Despertador.EXTRA_ID, -1))
                 if (a == null) { Registro.anotar(ctx, "Despertador", "Sonó una alarma que ya no estaba en la lista; se ignora"); return }
@@ -24,12 +29,6 @@ class AlarmaReceiver : BroadcastReceiver() {
             Recordatorios.ACCION -> {
                 val r = Recordatorios.disparado(ctx, intent.getIntExtra(Recordatorios.EXTRA_ID, -1)) ?: return
                 avisarRecordatorio(ctx, r)
-            }
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> {
-                val n = Despertador.reprogramar(ctx)
-                val vencidos = Recordatorios.reprogramar(ctx)
-                Registro.anotar(ctx, "Despertador", "Reprogramadas $n alarmas y ${Recordatorios.lista(ctx).size} recordatorios (${intent.action?.substringAfterLast('.')})")
-                vencidos.forEach { avisarRecordatorio(ctx, it, tarde = true) }
             }
         }
     }
