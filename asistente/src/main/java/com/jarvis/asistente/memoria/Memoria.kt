@@ -15,7 +15,7 @@ object Memoria {
 
     private fun archivo(ctx: Context) = File(ctx.filesDir, "memoria.json")
 
-    fun datos(ctx: Context): List<String> = synchronized(lock) {
+    fun datos(ctx: Context): List<String> {
         val f = archivo(ctx)
         if (!f.exists()) return emptyList()
         return try {
@@ -24,7 +24,7 @@ object Memoria {
         } catch (_: Exception) { emptyList() }
     }
 
-    private fun guardar(ctx: Context, lista: List<String>) = synchronized(lock) {
+    private fun guardar(ctx: Context, lista: List<String>) {
         val f = archivo(ctx)
         val tmp = File(f.path + ".tmp")
         tmp.writeText(JSONArray(lista).toString())
@@ -32,9 +32,13 @@ object Memoria {
     }
 
     /** Agrega un dato. Si ya hay [MAXIMO], se descarta el más viejo. */
-    fun recordar(ctx: Context, dato: String) = synchronized(lock) {
+    fun recordar(ctx: Context, dato: String) {
         val limpio = dato.trim().trimEnd('.', ' ').replaceFirstChar { it.uppercase() }
         if (limpio.isEmpty()) return
+        synchronized(lock) { recordarLimpio(ctx, limpio) }
+    }
+
+    private fun recordarLimpio(ctx: Context, limpio: String) {
         val lista = datos(ctx).filter { !it.equals(limpio, ignoreCase = true) }.toMutableList()
         lista.add(limpio)
         while (lista.size > MAXIMO) lista.removeAt(0)
@@ -42,14 +46,16 @@ object Memoria {
     }
 
     /** Olvida los datos que contengan todas las palabras importantes de [que]. Devuelve cuántos borró. */
-    fun olvidar(ctx: Context, que: String, normalizar: (String) -> String): Int = synchronized(lock) {
+    fun olvidar(ctx: Context, que: String, normalizar: (String) -> String): Int {
         val palabras = normalizar(que).split(" ").filter { it.length > 2 }
         if (palabras.isEmpty()) return 0
+        synchronized(lock) {
         val lista = datos(ctx)
         val quedan = lista.filterNot { d -> val n = normalizar(d); palabras.all { n.contains(it) } }
         guardar(ctx, quedan)
         return lista.size - quedan.size
+        }
     }
 
-    fun olvidarTodo(ctx: Context) = synchronized(lock) { archivo(ctx).delete() }
+    fun olvidarTodo(ctx: Context) { synchronized(lock) { archivo(ctx).delete() } }
 }
