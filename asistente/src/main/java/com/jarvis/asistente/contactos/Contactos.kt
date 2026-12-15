@@ -47,7 +47,11 @@ object Contactos {
         if (!hayPermiso(ctx)) return null
         val q = limpiarNombre(dicho)
         if (q.isEmpty()) return null
-        apodos(ctx)[q]?.let { (id, nombre) -> return cargar(ctx, id, nombre) }
+        val ap = apodos(ctx)
+        ap[q]?.let { (id, nombre) -> return cargar(ctx, id, nombre) }
+        // «mi primo Juan», «a mamá por favor»: un apodo que aparece dentro de lo dicho.
+        ap.entries.filter { Regex("\\b${Regex.escape(it.key)}\\b").containsMatchIn(q) }.maxByOrNull { it.key.length }
+            ?.let { return cargar(ctx, it.value.first, it.value.second) }
 
         // Recorre los contactos con teléfono y se queda con el que mejor coincide.
         var mejor: Pair<Long, String>? = null
@@ -66,6 +70,8 @@ object Contactos {
                     palabras.all { p -> ws.any { it == p } } -> 50  // todas las palabras dichas
                     n.startsWith(q) -> 40
                     palabras.all { p -> ws.any { it.startsWith(p) } } -> 30
+                    // Lo dicho trae palabras de más: alcanza con que alguna (de 3+ letras) sea un nombre del contacto.
+                    palabras.any { p -> p.length >= 3 && ws.any { it == p } } -> 10 + palabras.count { p -> ws.any { it == p } }
                     else -> 0
                 }
                 if (puntos > mejorPuntos) { mejorPuntos = puntos; mejor = c.getLong(0) to nombre }
