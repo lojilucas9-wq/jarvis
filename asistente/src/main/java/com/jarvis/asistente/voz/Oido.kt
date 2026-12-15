@@ -33,23 +33,47 @@ class Oido(private val ctx: Context) {
         if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)) { fin(null, ERROR_SIN_OFFLINE); return }
         val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
         rec = r
+        // Fin de frase propio: el reconocedor a veces tarda 9–12 s en darse cuenta de que terminaste.
+        // Si ya hay texto parcial y no cambia durante [SILENCIO_MS], se le pide cerrar y dar el resultado.
+        var ultimoParcial = ""
+        var cambioParcial = 0L
+        val vigilante = object : Runnable {
+            override fun run() {
+                if (terminado) return
+                if (ultimoParcial.isNotBlank() && System.currentTimeMillis() - cambioParcial > SILENCIO_MS) {
+                    try { r.stopListening() } catch (_: Exception) {}
+                    return
+                }
+                principal.postDelayed(this, 150)
+            }
+        }
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
-            override fun onError(error: Int) = fin(null, error)
-            override fun onResults(results: Bundle?) =
-                fin(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim(), null)
-            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onError(error: Int) =
+                if (ultimoParcial.isNotBlank()) fin(ultimoParcial, null) else fin(null, error)
+            override fun onResults(results: Bundle?) {
+                val t = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+                fin(if (t.isNullOrBlank()) ultimoParcial.ifBlank { null } else t, null)
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                val t = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: return
+                if (t != ultimoParcial) { ultimoParcial = t; cambioParcial = System.currentTimeMillis() }
+            }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, IDIOMA)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCIO_MS)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCIO_MS)
         })
+        principal.postDelayed(vigilante, 150)
         // Red de seguridad: si el reconocedor no responde, se cierra igual.
         principal.postDelayed({ fin(null, ERROR_TIEMPO) }, 15_000)
     }
@@ -66,6 +90,8 @@ class Oido(private val ctx: Context) {
         const val IDIOMA = "es-US"
         const val ERROR_SIN_OFFLINE = -1
         const val ERROR_TIEMPO = -2
+        /** Silencio tras la última palabra para dar la orden por terminada. */
+        const val SILENCIO_MS = 1200L
 
         fun describir(e: Int): String = when (e) {
             SpeechRecognizer.ERROR_NO_MATCH -> "no entendió palabras"
