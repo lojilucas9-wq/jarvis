@@ -34,6 +34,8 @@ object Frases {
 
     fun unMomento() = una(listOf("Un momento, señor.", "Permítame pensarlo, señor.", "Déjeme ver, señor."))
 
+    fun whatsappListo() = una(listOf("Todo listo, señor.", "Ya está, señor. Revíselo y envíelo cuando quiera.", "Listo para enviar, señor."))
+
     fun noEntendi() = una(listOf("Disculpe, señor, no le entendí.", "¿Perdón, señor?", "¿Podría repetirlo, señor?"))
 
     /** Saludo cuando hace rato que no se habla con JARVIS (más de 2 horas). */

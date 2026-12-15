@@ -249,7 +249,8 @@ class JarvisService : Service() {
      * Se llama desde un hilo de trabajo.
      */
     private fun preguntarConfirmacion(prep: Acciones.Preparacion.Pregunta, tipo: String) {
-        try { Habla.decir(this, prep.pregunta) } catch (_: Exception) {}
+        val pregunta = prep.pregunta ?: return ejecutarConfirmada(prep, tipo)
+        try { Habla.decir(this, pregunta) } catch (_: Exception) {}
         handler.post {
             if (!activo || !atendiendo) return@post
             val o = oido ?: return@post
@@ -264,17 +265,25 @@ class JarvisService : Service() {
                     hablarYSeguir(if (t.isEmpty()) "Lo dejo, señor." else Frases.cancelar(), seguir = true)
                     return@escuchar
                 }
-                thread(name = "jarvis-confirmada") {
-                    try { Habla.decir(this, prep.antes) } catch (_: Exception) {}
-                    try { prep.hacer() } catch (e: Exception) {
-                        Registro.anotar(this, parte, "$tipo: ERROR ${e.javaClass.simpleName}: ${e.message}")
-                        handler.post { hablarYSeguir("Lo siento, señor, no pude hacerlo.", seguir = true) }
-                        return@thread
-                    }
-                    // Después de llamar o abrir WhatsApp, JARVIS se retira en silencio.
-                    handler.post { Registro.anotar(this, parte, "Fin de la conversación tras $tipo"); terminarConversacion(null) }
-                }
+                ejecutarConfirmada(prep, tipo)
             }
+        }
+    }
+
+    /** Dice la frase previa, hace la acción y JARVIS se retira en silencio. */
+    private fun ejecutarConfirmada(prep: Acciones.Preparacion.Pregunta, tipo: String) {
+        thread(name = "jarvis-confirmada") {
+            // Llamada: avisa antes de marcar (después el audio es de la llamada).
+            // WhatsApp (sin pregunta): primero deja el mensaje escrito y después dice «Todo listo».
+            val despues = prep.pregunta == null
+            if (!despues) try { Habla.decir(this, prep.antes) } catch (_: Exception) {}
+            try { prep.hacer() } catch (e: Exception) {
+                Registro.anotar(this, parte, "$tipo: ERROR ${e.javaClass.simpleName}: ${e.message}")
+                handler.post { hablarYSeguir("Lo siento, señor, no pude hacerlo.", seguir = true) }
+                return@thread
+            }
+            if (despues) { Thread.sleep(700); try { Habla.decir(this, prep.antes) } catch (_: Exception) {} }
+            handler.post { Registro.anotar(this, parte, "Fin de la conversación tras $tipo"); terminarConversacion(null) }
         }
     }
 

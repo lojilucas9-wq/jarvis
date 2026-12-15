@@ -87,11 +87,11 @@ class MainActivity : Activity() {
 
         p.texto("Prueba de la etapa 5", tam = 18f, negrita = true)
         p.texto("Antes: dé los permisos de contactos y llamadas, y si quiere cargue un apodo. En cada caso JARVIS " +
-            "repite el nombre y espera su «sí». Pruebe también decir «no» y quedarse callado: no debe hacer nada.", tam = 13f)
+            "repite el nombre y espera su «sí» antes de llamar; los WhatsApp quedan escritos para que usted los revise y envíe. Pruebe también decir «no» y quedarse callado: no debe hacer nada.", tam = 13f)
         p.texto(listOf("Llamá a <un contacto> → decí «no» (no debe llamar)", "Llamá a <un contacto> → quedate callado (no debe llamar)",
             "Llamá a <un contacto> → decí «sí» (llama)", "Llamá a <un apodo, ej. mamá> → «sí»",
-            "Mandale un WhatsApp a <contacto> diciendo que llego tarde → «sí» (queda listo, sin enviar)",
-            "Escribile a <contacto> que ya salgo → «no»", "Quiero hablar con <contacto> (lo entiende Gemma) → «no»",
+            "Mandale un WhatsApp a <contacto> diciendo que llego tarde (queda escrito, sin enviar)",
+            "Escribile a <contacto> que ya salgo (queda escrito; usted decide si lo envía)", "Quiero hablar con <contacto> (lo entiende Gemma) → «no»",
             "Llamá a <nombre que no existe> (debe decir que no lo encontró)", "Con el teléfono bloqueado: llamá a <contacto> (debe negarse)",
             "¿Cuál es la capital de Australia? (ajuste de Gemma)")
             .mapIndexed { i, f -> "${i + 1}. $f" }.joinToString("\n"), tam = 14f)

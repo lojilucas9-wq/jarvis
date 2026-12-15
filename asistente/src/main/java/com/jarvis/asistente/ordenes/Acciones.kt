@@ -53,8 +53,11 @@ object Acciones {
 
     /** Resultado de preparar una acción de riesgo alto. */
     sealed class Preparacion {
-        /** JARVIS pregunta [pregunta]; si el señor dice «sí», dice [antes] y ejecuta [hacer]. */
-        class Pregunta(val pregunta: String, val antes: String, val hacer: () -> Unit) : Preparacion()
+        /**
+         * JARVIS pregunta [pregunta]; si el señor dice «sí», dice [antes] y ejecuta [hacer].
+         * pregunta == null: sin pregunta (WhatsApp: el señor revisa el mensaje y él mismo toca Enviar).
+         */
+        class Pregunta(val pregunta: String?, val antes: String, val hacer: () -> Unit) : Preparacion()
         /** No se puede (falta permiso, no encontró el contacto, teléfono bloqueado…): solo se dice. */
         class Respuesta(val texto: String) : Preparacion()
     }
@@ -94,15 +97,15 @@ object Acciones {
                 if (!instalado) return Preparacion.Respuesta("No encuentro WhatsApp en el teléfono, señor.")
                 val numero = c.whatsapp ?: c.telefono?.let { numeroInternacional(it) }
                     ?: return Preparacion.Respuesta("${c.nombre} no tiene teléfono guardado, señor.")
-                Registro.anotar(ctx, PARTE, "whatsapp: contacto encontrado (${if (c.whatsapp != null) "número de WhatsApp" else "número de la agenda"}), esperando confirmación")
-                val pregunta = if (o.mensaje != null) "¿Le preparo a ${c.nombre} este mensaje: ${o.mensaje}?"
-                    else "¿Abro el chat de ${c.nombre} en WhatsApp, señor?"
-                val antes = if (o.mensaje != null) "Mensaje listo para enviar, señor. Solo tiene que tocar Enviar." else "Abriendo el chat, señor."
+                Registro.anotar(ctx, PARTE, "whatsapp: contacto encontrado (${if (c.whatsapp != null) "número de WhatsApp" else "número de la agenda"}), preparando")
+                // Decisión de mat (15-12): no se lee el mensaje ni se pregunta; queda escrito y él decide si lo envía.
+                val pregunta: String? = null
+                val antes = if (o.mensaje != null) Frases.whatsappListo() else "Chat de ${c.nombre} abierto, señor."
                 Preparacion.Pregunta(pregunta, antes) {
                     val url = "https://wa.me/$numero" + (o.mensaje?.let { "?text=" + Uri.encode(it) } ?: "")
                     ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage("com.whatsapp")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    Registro.anotar(ctx, PARTE, "whatsapp: mensaje preparado (confirmado); falta que el señor toque Enviar")
+                    Registro.anotar(ctx, PARTE, "whatsapp: mensaje preparado; falta que el señor lo revise y toque Enviar")
                 }
             }
             else -> Preparacion.Respuesta(Frases.noSe())
