@@ -314,20 +314,27 @@ class JarvisService : Service() {
             val hora = Acciones.horaHablada(c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE))
             val saludo = if (respaldo) "Señor, es su alarma de respaldo. Son ${hora}."
                 else "${Frases.saludoDelMomento()} Son ${hora}."
-            try { Habla.decir(this, saludo) } catch (_: Exception) {}
+            try { Habla.decir(this, saludo); Registro.anotar(this, parte, "Despertar: saludo dicho") } catch (e: Exception) {
+                Registro.anotar(this, parte, "Despertar: ERROR al hablar: ${e.javaClass.simpleName}")
+            }
             ultimaCharla = System.currentTimeMillis()
             handler.post {
                 val o = oido
                 if (o == null || !activo || !atendiendo) return@post
-                o.escuchar { texto, _, _ ->
+                o.escuchar { texto, error, ms ->
                     if (!activo || !atendiendo) return@escuchar
+                    if (texto.isNullOrBlank()) Registro.anotar(this, parte, "Despertar: no oí respuesta (${Oido.describir(error ?: 0)}, $ms ms)")
+                    else Registro.anotar(this, parte, "Despertar: respuesta de ${texto.trim().split(Regex("\\s+")).size} palabras en $ms ms")
                     thread(name = "jarvis-despertar-2") {
                         Frases.respuestaDespertar(texto)?.let { try { Habla.decir(this, it) } catch (_: Exception) {} }
                         if (!respaldo) {
                             val clima = try { Clima.hoy(this) } catch (e: Exception) {
                                 Registro.anotar(this, parte, "Clima no disponible: ${e.javaClass.simpleName}"); null
                             }
-                            if (clima != null) try { Habla.decir(this, clima) } catch (_: Exception) {}
+                            if (clima != null) {
+                                Registro.anotar(this, parte, "Clima dicho")
+                                try { Habla.decir(this, clima) } catch (_: Exception) {}
+                            }
                             else if (Clima.lugar(this) == null) Registro.anotar(this, parte, "Clima omitido: falta la ciudad en los ajustes")
                         }
                         handler.post { if (activo && atendiendo) escucharOrden(true) }
