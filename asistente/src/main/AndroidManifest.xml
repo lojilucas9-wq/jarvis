@@ -21,6 +21,7 @@
     </queries>
 
     <application
+        android:name=".JarvisApp"
         android:label="JARVIS"
         android:icon="@android:drawable/ic_btn_speak_now"
         android:allowBackup="false"

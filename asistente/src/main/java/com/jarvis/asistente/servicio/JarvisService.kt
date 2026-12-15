@@ -44,6 +44,7 @@ class JarvisService : Service() {
     private var oido: Oido? = null
     private var pitido: ToneGenerator? = null
     private var ultimaDeteccion = 0L
+    @Volatile private var saludosPedidos = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -75,7 +76,6 @@ class JarvisService : Service() {
         oido = Oido(this)
         pitido = try { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) } catch (_: Exception) { null }
         abrirMicrofono()
-        thread(name = "jarvis-saludos") { Habla.prepararSaludos(this) }
         Registro.anotar(this, parte, "ENCENDIDA. ${bateria()}")
         handler.postDelayed(latido, LATIDO_MS)
         avisarCambio()
@@ -98,9 +98,18 @@ class JarvisService : Service() {
         }
         leyendo = true
         hilo = thread(name = "jarvis-microfono") {
-            val detector = try { Detector(this) } catch (e: Exception) {
-                Registro.anotar(this, parte, "ERROR al cargar el detector: ${e.message}")
+            Registro.anotar(this, parte, "Cargando el detector…")
+            val detector = try { Detector(this).also { Registro.anotar(this, parte, "Detector listo") } } catch (e: Throwable) {
+                Registro.anotar(this, parte, "ERROR al cargar el detector: ${e.javaClass.simpleName}: ${e.message}")
                 null
+            }
+            if (!saludosPedidos) {
+                saludosPedidos = true
+                thread(name = "jarvis-saludos") {
+                    Registro.anotar(this, parte, "Preparando saludos con la voz Dave…")
+                    val ok = Habla.prepararSaludos(this)
+                    Registro.anotar(this, parte, if (ok) "Saludos listos" else "Saludos no disponibles (se usará el pitido)")
+                }
             }
             val buf = ShortArray(Detector.BLOQUE) // 80 ms a 16 kHz
             var detectado = false
