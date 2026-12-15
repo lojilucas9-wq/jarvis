@@ -60,7 +60,7 @@ class MainActivity : Activity() {
             "(Android no deja abrir el micrófono solo al arrancar).", tam = 13f)
 
         p.texto("Prueba de la etapa 2", tam = 18f, negrita = true)
-        p.texto("Con la escucha encendida, decí «Jarvis», esperá el pitido y decí una frase. JARVIS te repite " +
+        p.texto("Con la escucha encendida, decí «Jarvis», esperá a que conteste «Sí, señor» y decí una frase. JARVIS te repite " +
             "lo que entendió. Después marcá si entendió bien. La frase solo se muestra acá: no se guarda.", tam = 13f)
         cuenta = p.texto("")
         ultima = p.texto("", negrita = true)

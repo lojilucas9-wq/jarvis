@@ -25,6 +25,32 @@ object Habla {
     private var dave: OfflineTts? = null
     private var sistema: TextToSpeech? = null
 
+    /** Respuestas a «Jarvis», con el estilo de un mayordomo británico. Cortas para no demorar. */
+    val SALUDOS = listOf("Sí, señor.", "Dígame, señor.", "A sus órdenes, señor.", "¿Sí, señor?")
+    private val saludosListos = HashMap<String, Pair<FloatArray, Int>>()
+
+    /**
+     * Genera de antemano los saludos con la voz Dave para que suenen al instante.
+     * Devuelve false si Dave no está disponible (entonces se usa el pitido).
+     */
+    @Synchronized
+    fun prepararSaludos(ctx: Context): Boolean {
+        if (saludosListos.size == SALUDOS.size) return true
+        if (!Modelos.instalado(ctx, Modelos.Modelo.VOZ_DAVE)) return false
+        return try {
+            val tts = dave ?: cargarDave(ctx).also { dave = it }
+            SALUDOS.forEach { t -> val g = tts.generate(t, sid = 0, speed = 1.0f); saludosListos[t] = g.samples to g.sampleRate }
+            true
+        } catch (_: Throwable) { false }
+    }
+
+    /** Dice un saludo al azar ya preparado. Devuelve false si no hay ninguno listo. */
+    fun saludo(): Boolean {
+        val (m, f) = synchronized(this) { saludosListos.values.randomOrNull() } ?: return false
+        reproducir(m, f)
+        return true
+    }
+
     /** Devuelve qué voz se usó. */
     @Synchronized
     fun decir(ctx: Context, texto: String): String {
@@ -91,6 +117,7 @@ object Habla {
     fun liberar() {
         synchronized(this) {
             dave?.release(); dave = null
+            saludosListos.clear()
             sistema?.shutdown(); sistema = null
         }
     }

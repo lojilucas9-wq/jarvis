@@ -75,6 +75,7 @@ class JarvisService : Service() {
         oido = Oido(this)
         pitido = try { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) } catch (_: Exception) { null }
         abrirMicrofono()
+        thread(name = "jarvis-saludos") { Habla.prepararSaludos(this) }
         Registro.anotar(this, parte, "ENCENDIDA. ${bateria()}")
         handler.postDelayed(latido, LATIDO_MS)
         avisarCambio()
@@ -133,36 +134,54 @@ class JarvisService : Service() {
         }
     }
 
-    /** Después de «Jarvis»: pitido, reconocedor, respuesta en voz alta y vuelta a escuchar. */
+    /** Después de «Jarvis»: «Sí, señor», reconocedor, respuesta en voz alta y vuelta a escuchar. */
     private fun atender() {
         hilo = null
         if (!activo) return
         atendiendo = true
         avisarCambio()
-        pitido?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
-        handler.postDelayed({
-            val o = oido ?: return@postDelayed
+        // En lugar del pitido, JARVIS contesta «Sí, señor» (o similar) con la voz Dave.
+        // El reconocedor se abre recién cuando termina de hablar, para no escucharse a sí mismo.
+        thread(name = "jarvis-saludo") {
+            val dijo = try { Habla.saludo() } catch (_: Exception) { false }
+            if (!dijo) { pitido?.startTone(ToneGenerator.TONE_PROP_BEEP, 120); Thread.sleep(150) }
+            handler.post { escucharOrden() }
+            // Si Dave se descargó después de encender la escucha, se preparan los saludos para la próxima.
+            if (!dijo) Habla.prepararSaludos(this)
+        }
+    }
+
+    private fun escucharOrden() {
+        if (!activo || !atendiendo) return
+        run {
+            val o = oido ?: return
             o.escuchar { texto, error, ms ->
-                val respuesta: String
+                val respuesta: String?
                 if (!texto.isNullOrBlank()) {
                     frasesEntendidas++
                     ultimaFrase = texto
                     val palabras = texto.split(Regex("\\s+")).size
                     Registro.anotar(this, parte, "Orden escuchada: $palabras palabras en $ms ms (el texto no se guarda)")
-                    respuesta = "Entendí: $texto"
+                    respuesta = "Entendido: $texto"
                 } else {
                     fallos++
                     ultimaFrase = null
                     val motivo = Oido.describir(error ?: 0)
                     Registro.anotar(this, parte, "No se entendió la orden: $motivo ($ms ms)")
-                    respuesta = if (error == android.speech.SpeechRecognizer.ERROR_NO_MATCH ||
-                        error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "No te entendí." else "No pude escucharte: $motivo."
+                    respuesta = when (error) {
+                        // Silencio después de «Sí, señor» (por ejemplo, «¿estás ahí, Jarvis?»): no dice nada más.
+                        android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> null
+                        android.speech.SpeechRecognizer.ERROR_NO_MATCH -> "Disculpe, señor, no le entendí."
+                        else -> "No pude escucharle, señor: $motivo."
+                    }
                 }
                 avisarCambio()
                 thread(name = "jarvis-habla") {
                     val inicio = System.currentTimeMillis()
-                    val voz = try { Habla.decir(this, respuesta) } catch (e: Exception) { "error: ${e.message}" }
-                    Registro.anotar(this, parte, "Respondió con voz $voz en ${System.currentTimeMillis() - inicio} ms")
+                    if (respuesta != null) {
+                        val voz = try { Habla.decir(this, respuesta) } catch (e: Exception) { "error: ${e.message}" }
+                        Registro.anotar(this, parte, "Respondió con voz $voz en ${System.currentTimeMillis() - inicio} ms")
+                    }
                     handler.post {
                         atendiendo = false
                         if (activo && !microfonoPausado) abrirMicrofono()
@@ -170,7 +189,7 @@ class JarvisService : Service() {
                     }
                 }
             }
-        }, 150)
+        }
     }
 
     private fun pantalla(): String =
