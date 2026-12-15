@@ -21,7 +21,8 @@ sealed class Orden(val riesgo: Riesgo, val tipo: String) {
     /** Alarma propia de JARVIS (etapa 6). Crearla es inofensivo, incluso con el teléfono bloqueado. */
     class Alarma(val hora: Int, val minuto: Int) : Orden(Riesgo.BAJO, "alarma")
     object ListarAlarmas : Orden(Riesgo.BAJO, "listar alarmas")
-    object Clima : Orden(Riesgo.BAJO, "clima")
+    /** Clima: [dia] = días desde hoy (0 hoy, 1 mañana…); [dias] > 1 = pronóstico de varios días seguidos. */
+    data class Clima(val dia: Int = 0, val dias: Int = 1) : Orden(Riesgo.BAJO, "clima")
     /** [cuando]: momento exacto (ms). El texto queda solo en el teléfono. */
     class Recordatorio(val cuando: Long, val texto: String) : Orden(Riesgo.BAJO, "recordatorio")
     object ListarRecordatorios : Orden(Riesgo.MEDIO, "listar recordatorios")
@@ -69,6 +70,27 @@ object Interprete {
         return NUMEROS.entries.sortedByDescending { it.key.length }.firstOrNull { s.startsWith(it.key + " ") || s == it.key }?.value
     }
 
+    private val DIAS_SEMANA = listOf("domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado")
+
+    /** Para qué día piden el clima: «mañana», «pasado mañana», «el sábado», «en 3 días», «el fin de semana», «esta semana». */
+    fun diaDelClima(t: String, hoy: java.util.Calendar = java.util.Calendar.getInstance()): Orden.Clima {
+        fun tiene(p: String) = Regex("\\b(?:$p)\\b").containsMatchIn(t)
+        val dow = hoy.get(java.util.Calendar.DAY_OF_WEEK) - 1 // 0 = domingo
+        fun hasta(d: Int) = ((d - dow) + 7) % 7
+        val enDias = Regex("\\ben (\\w+(?: y \\w+)?) dias\\b").find(t)?.groupValues?.get(1)?.let { numero(it) }
+        val d = DIAS_SEMANA.indexOfFirst { tiene(it) }
+        return when {
+            tiene("fin de semana|finde") -> when (dow) { 6 -> Orden.Clima(0, 2); 0 -> Orden.Clima(0, 1); else -> Orden.Clima(hasta(6), 2) }
+            tiene("proxima semana|semana que viene") -> Orden.Clima(1, 7)
+            tiene("semana|proximos dias|siguientes dias|estos dias") -> Orden.Clima(0, 7)
+            tiene("pasado manana") -> Orden.Clima(2)
+            enDias != null -> Orden.Clima(enDias.coerceIn(0, 15))
+            d >= 0 -> Orden.Clima(hasta(d))
+            tiene("manana") && !tiene("esta manana|hoy") -> Orden.Clima(1)
+            else -> Orden.Clima(0)
+        }
+    }
+
     fun interpretar(texto: String): Orden {
         val t = normalizar(texto)
         fun tiene(vararg p: String) = p.any { Regex("\\b$it\\b").containsMatchIn(t) }
@@ -82,7 +104,8 @@ object Interprete {
         if (tiene("recordatorio", "recordatorios") && tiene("borra", "borrar", "quita", "quitar", "cancela", "cancelar", "elimina", "eliminar", "saca"))
             return Orden.QuitarRecordatorios
         if (tiene("clima", "que tiempo hace", "como esta el tiempo", "el pronostico", "pronostico", "temperatura", "va a llover",
-                "llueve", "hace frio", "hace calor", "como esta el dia")) return Orden.Clima
+                "llueve", "hace frio", "hace calor", "como esta el dia", "va a estar el tiempo", "va a estar el dia", "va a hacer frio",
+                "va a hacer calor", "llovera", "hara frio", "hara calor", "tiempo para", "tiempo va a hacer", "lluvia")) return diaDelClima(t)
 
         // Memoria: se mira primero, porque lo que hay que recordar puede contener cualquier palabra.
         memoria(texto, t)?.let { return it }

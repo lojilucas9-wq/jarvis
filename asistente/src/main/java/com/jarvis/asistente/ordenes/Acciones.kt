@@ -138,7 +138,7 @@ object Acciones {
         Orden.Cancelar -> Frases.cancelar()
         is Orden.QuitarAlarma -> quitarAlarma(ctx, o.hora, o.minuto, o.todas)
         Orden.ListarAlarmas -> listarAlarmas(ctx)
-        Orden.Clima -> Clima.hoy(ctx) ?: if (Clima.lugar(ctx) == null) "Primero indíqueme su ciudad en los ajustes, señor." else "No pude consultar el clima, señor."
+        is Orden.Clima -> (if (o.dia == 0 && o.dias == 1) Clima.hoy(ctx) else Clima.pronostico(ctx, o.dia, o.dias)) ?: if (Clima.lugar(ctx) == null) "Primero indíqueme su ciudad en los ajustes, señor." else "No pude consultar el clima, señor."
         is Orden.Recordatorio -> recordatorio(ctx, o)
         Orden.ListarRecordatorios -> listarRecordatorios(ctx)
         Orden.QuitarRecordatorios -> Recordatorios.quitarTodos(ctx).let { if (it == 0) "No tenía recordatorios, señor." else "Listo, señor. Quité ${if (it == 1) "el recordatorio" else "los $it recordatorios"}." }

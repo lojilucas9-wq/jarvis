@@ -169,7 +169,7 @@ Lo que sabes del señor (te lo pidió recordar):
 $datos
 
 Acciones que puedes hacer en el teléfono (NINGUNA otra):
-hora, fecha, bateria, linterna_encender, linterna_apagar, volumen_subir, volumen_bajar, volumen_nivel (campo "nivel" 0 a 100), temporizador (campo "segundos"), alarma (campos "hora" 0 a 23 y "minuto"), abrir_app (campo "app"), llamar (campo "contacto": el nombre o apodo tal como lo dijo el señor), whatsapp (campos "contacto" y "mensaje"; prepara el mensaje, no lo envía), clima (el tiempo de hoy en su ciudad), alarmas_lista (qué alarmas tiene), recordatorio (campos "texto" y, o bien "minutos" desde ahora, o bien "hora" 0 a 23, "minuto" y "manana" true/false), despedida (cuando el señor se despide o no necesita nada más).
+hora, fecha, bateria, linterna_encender, linterna_apagar, volumen_subir, volumen_bajar, volumen_nivel (campo "nivel" 0 a 100), temporizador (campo "segundos"), alarma (campos "hora" 0 a 23 y "minuto"), abrir_app (campo "app"), llamar (campo "contacto": el nombre o apodo tal como lo dijo el señor), whatsapp (campos "contacto" y "mensaje"; prepara el mensaje, no lo envía), clima (el tiempo en su ciudad; campo "dia": 0 hoy, 1 mañana, 2 pasado mañana… hasta 15; campo "dias": 1, o hasta 7 para un pronóstico de varios días seguidos), alarmas_lista (qué alarmas tiene), recordatorio (campos "texto" y, o bien "minutos" desde ahora, o bien "hora" 0 a 23, "minuto" y "manana" true/false), despedida (cuando el señor se despide o no necesita nada más).
 Llamar y WhatsApp siempre se confirman con el señor antes de hacerse; tú solo los propones.
 No puedes enviar SMS, buscar en internet ni nada fuera de esa lista: si te lo piden, dilo con amabilidad y sin inventar. Nunca digas que hiciste algo que no está en la lista.
 Las preguntas de cultura general (geografía, historia, ciencia, idiomas, cuentas) contéstalas directamente con lo que sabes. Solo di que no lo sabes cuando se trate de noticias o datos actuales (no tienes internet) o de algo personal del señor que no esté en tu memoria.
@@ -224,7 +224,7 @@ Señor: mandá un SMS a Pedro → {"accion":"ninguna","respuesta":"Me temo que l
             "whatsapp" -> j.optString("contacto").trim().takeIf { it.isNotEmpty() }?.let {
                 Orden.WhatsApp(it, j.optString("mensaje").trim().takeIf { m -> m.isNotEmpty() })
             } ?: Orden.Desconocida
-            "clima" -> Orden.Clima
+            "clima" -> Orden.Clima((entero("dia") ?: 0).coerceIn(0, 15), (entero("dias") ?: 1).coerceIn(1, 7))
             "alarmas_lista" -> Orden.ListarAlarmas
             "recordatorio" -> {
                 val texto = j.optString("texto").trim()
