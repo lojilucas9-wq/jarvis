@@ -1,0 +1,43 @@
+package com.jarvis.asistente.ordenes
+
+import java.util.Calendar
+
+/**
+ * La personalidad de JARVIS: un mayordomo británico, educado, con algo de humor seco.
+ * Cada situación tiene varias frases y se elige una al azar para que no suene repetitivo.
+ * Para cambiar o agregar frases, basta con editar estas listas.
+ */
+object Frases {
+    private var ultima = ""
+
+    private fun una(lista: List<String>): String {
+        val opciones = lista.filter { it != ultima }.ifEmpty { lista }
+        return opciones.random().also { ultima = it }
+    }
+
+    /** Al cerrar la conversación («gracias», «eso es todo», «gracias amigo»). */
+    fun despedida() = una(listOf(
+        "De nada, señor.", "Cuando quiera, señor.", "A su servicio, señor.", "Para eso estoy, señor.",
+        "Un placer, señor.", "Aquí estaré si me necesita, señor.", "Siempre a su disposición, señor."))
+
+    /** «Nada», «olvidalo». */
+    fun cancelar() = una(listOf("Como diga, señor.", "Entendido, señor.", "Muy bien, señor.", "Sin problema, señor."))
+
+    /** Orden que todavía no sabe cumplir. */
+    fun noSe() = una(listOf(
+        "Disculpe, señor, todavía no sé hacer eso.",
+        "Me temo que eso aún no está en mis capacidades, señor.",
+        "Lamento decirle que eso todavía no lo sé hacer, señor."))
+
+    /** No entendió palabras. */
+    fun noEntendi() = una(listOf("Disculpe, señor, no le entendí.", "¿Perdón, señor?", "¿Podría repetirlo, señor?"))
+
+    /** Saludo cuando hace rato que no se habla con JARVIS (más de 2 horas). */
+    fun saludoDelMomento(): String = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+        in 6..11 -> "Buenos días, señor."
+        in 12..19 -> "Buenas tardes, señor."
+        else -> "Buenas noches, señor."
+    }
+
+    val SALUDOS_DEL_MOMENTO = listOf("Buenos días, señor.", "Buenas tardes, señor.", "Buenas noches, señor.")
+}

@@ -13,10 +13,14 @@ sealed class Orden(val riesgo: Riesgo, val tipo: String) {
     class Linterna(val encender: Boolean) : Orden(Riesgo.BAJO, "linterna")
     /** delta: +1 subir, -1 bajar; o nivel absoluto en % (0..100). */
     class Volumen(val delta: Int = 0, val nivel: Int? = null) : Orden(Riesgo.BAJO, "volumen")
-    object Gracias : Orden(Riesgo.BAJO, "gracias")
+    /** Cierra la conversación: «gracias», «eso es todo», «gracias amigo»… */
+    object Despedida : Orden(Riesgo.BAJO, "despedida")
+    /** «Nada», «olvidalo»: también cierra la conversación. */
     object Cancelar : Orden(Riesgo.BAJO, "cancelar")
     class Temporizador(val segundos: Int) : Orden(Riesgo.MEDIO, "temporizador")
     class Alarma(val hora: Int, val minuto: Int) : Orden(Riesgo.MEDIO, "alarma")
+    /** Desactivar una alarma: a una hora concreta o, si no se dice, la próxima. */
+    class QuitarAlarma(val hora: Int?, val minuto: Int?) : Orden(Riesgo.MEDIO, "desactivar alarma")
     class AbrirApp(val nombre: String) : Orden(Riesgo.MEDIO, "abrir app")
     object Desconocida : Orden(Riesgo.BAJO, "desconocida")
 }
@@ -51,8 +55,9 @@ object Interprete {
         val t = normalizar(texto)
         fun tiene(vararg p: String) = p.any { Regex("\\b$it\\b").containsMatchIn(t) }
 
-        if (tiene("gracias")) return Orden.Gracias
-        if (t in setOf("nada", "cancelar", "cancela", "olvidalo", "dejalo", "nada nada", "no nada")) return Orden.Cancelar
+        if (tiene("gracias", "eso es todo", "es todo", "nada mas", "chau", "chao", "hasta luego", "terminamos",
+                "eso seria todo", "listo jarvis", "adios")) return Orden.Despedida
+        if (t in setOf("nada", "cancelar", "cancela", "olvidalo", "dejalo", "nada nada", "no nada", "no", "ninguna")) return Orden.Cancelar
 
         if (tiene("linterna", "luz", "flash")) {
             val apagar = tiene("apaga", "apagar", "apague", "apagala", "desactiva", "desactivar")
@@ -72,6 +77,11 @@ object Interprete {
 
         if (tiene("temporizador", "timer", "cronometro", "avisame en", "aviseme en", "cuenta regresiva")) {
             duracion(t)?.let { return Orden.Temporizador(it) }
+        }
+        if (tiene("alarma", "alarmas", "despertador") && tiene("desactiva", "desactivar", "desactivame", "cancela",
+                "cancelar", "cancelame", "borra", "borrar", "elimina", "eliminar", "quita", "quitar", "saca", "apaga", "apagar")) {
+            val h = horaDe(t)
+            return Orden.QuitarAlarma(h?.first, h?.second)
         }
         if (tiene("alarma", "despertame", "despiertame", "despierteme", "despertador")) {
             horaDe(t)?.let { (h, m) -> return Orden.Alarma(h, m) }
@@ -107,7 +117,7 @@ object Interprete {
 
     /** «a las 7», «a las 7 y media», «a las 7:30», «a las 6 y cuarto de la tarde», «a las 19». */
     private fun horaDe(t: String): Pair<Int, Int>? {
-        val m = Regex("\\ba las? (\\d{1,2}|[a-z]+)(?::(\\d{2})| y (media|cuarto|\\d{1,2}|[a-z]+))?").find(t) ?: return null
+        val m = Regex("\\b(?:a|de|para) las? (\\d{1,2}|[a-z]+)(?::(\\d{2})| y (media|cuarto|\\d{1,2}|[a-z]+))?").find(t) ?: return null
         var h = numero(m.groupValues[1]) ?: return null
         val min = when {
             m.groupValues[2].isNotEmpty() -> m.groupValues[2].toInt()

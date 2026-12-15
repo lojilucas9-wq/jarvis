@@ -67,12 +67,14 @@ class MainActivity : Activity() {
             "(Android no deja abrir el micrófono solo al arrancar).", tam = 13f)
 
         p.texto("Prueba de la etapa 3", tam = 18f, negrita = true)
-        p.texto("Decí «Jarvis», esperá «Sí, señor» y probá estas órdenes. Después de cada una, marcá si funcionó. " +
-            "Lo que dijiste solo se muestra acá: no se guarda.", tam = 13f)
+        p.texto("Decí «Jarvis», esperá «Sí, señor» y probá estas órdenes. Después de la primera ya no hace falta repetir " +
+            "«Jarvis»: sigue atento hasta que digas «gracias» / «eso es todo» o pasen unos 15 segundos de silencio. " +
+            "Marcá si cada orden funcionó. Lo que dijiste solo se muestra acá: no se guarda.", tam = 13f)
         p.texto(listOf("Qué hora es", "Qué día es hoy", "Cuánta batería tengo", "Prendé la linterna",
             "Apagá la linterna", "Subí el volumen", "Bajá el volumen", "Volumen al 50",
             "Poné un temporizador de 1 minuto", "Avisame en 30 segundos", "Poné una alarma a las 7 y media",
-            "Despertame a las 8 de la noche", "Abrí YouTube", "Abrí la calculadora", "Gracias")
+            "Despertame a las 8 de la noche", "Desactivá la alarma de las 8 de la noche", "Abrí YouTube",
+            "Abrí la calculadora", "Eso es todo, gracias")
             .mapIndexed { i, f -> "${i + 1}. $f" }.joinToString("\n"), tam = 14f)
         cuenta = p.texto("")
         ultima = p.texto("", negrita = true)
@@ -138,8 +140,9 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
         cuenta.text = "Detecciones de «Jarvis»: ${JarvisService.detecciones} · órdenes entendidas: " +
             "${JarvisService.frasesEntendidas} · sin entender: ${JarvisService.fallos}\n" +
-            "Marcadas: ${prefs.getInt("bien", 0)} bien, ${prefs.getInt("mal", 0)} mal"
+            "Etapa 3: ${prefs.getInt("bien3", 0)} funcionaron, ${prefs.getInt("mal3", 0)} no"
         ultima.text = when {
+            JarvisService.enConversacion -> "En conversación: hablale sin decir «Jarvis». Para terminar: «gracias» o «eso es todo»."
             JarvisService.atendiendo -> "Escuchando tu orden…"
             JarvisService.ultimaFrase != null -> "Última orden: «${JarvisService.ultimaFrase}» → ${JarvisService.ultimaAccion ?: "?"}"
             else -> ""
@@ -149,7 +152,7 @@ class MainActivity : Activity() {
 
     private fun marcar(bien: Boolean) {
         val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
-        val k = if (bien) "bien" else "mal"
+        val k = if (bien) "bien3" else "mal3"
         val n = prefs.getInt(k, 0) + 1
         prefs.edit().putInt(k, n).apply()
         Registro.anotar(this, "Etapa 3", "Orden «${JarvisService.ultimaAccion ?: "?"}» marcada como ${if (bien) "funcionó" else "NO funcionó"} (total $k: $n)")

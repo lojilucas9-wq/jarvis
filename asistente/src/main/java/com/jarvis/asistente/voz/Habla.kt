@@ -35,18 +35,26 @@ object Habla {
      */
     @Synchronized
     fun prepararSaludos(ctx: Context): Boolean {
-        if (saludosListos.size == SALUDOS.size) return true
+        val todos = SALUDOS + com.jarvis.asistente.ordenes.Frases.SALUDOS_DEL_MOMENTO
+        if (todos.all { it in saludosListos }) return true
         if (!Modelos.instalado(ctx, Modelos.Modelo.VOZ_DAVE)) return false
         return try {
             val tts = dave ?: cargarDave(ctx).also { dave = it }
-            SALUDOS.forEach { t -> val g = tts.generate(t, sid = 0, speed = 1.0f); saludosListos[t] = g.samples to g.sampleRate }
+            todos.forEach { t -> val g = tts.generate(t, sid = 0, speed = 1.0f); saludosListos[t] = g.samples to g.sampleRate }
             true
         } catch (_: Throwable) { false }
     }
 
     /** Dice un saludo al azar ya preparado. Devuelve false si no hay ninguno listo. */
     fun saludo(): Boolean {
-        val (m, f) = synchronized(this) { saludosListos.values.randomOrNull() } ?: return false
+        val (m, f) = synchronized(this) { SALUDOS.mapNotNull { saludosListos[it] }.randomOrNull() } ?: return false
+        reproducir(m, f)
+        return true
+    }
+
+    /** Dice una frase ya preparada (por ejemplo «Buenas noches, señor.»). false si no está lista. */
+    fun preparada(texto: String): Boolean {
+        val (m, f) = synchronized(this) { saludosListos[texto] } ?: return false
         reproducir(m, f)
         return true
     }

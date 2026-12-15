@@ -24,7 +24,9 @@ import android.os.Looper
 import android.service.quicksettings.TileService
 import com.jarvis.asistente.MainActivity
 import com.jarvis.asistente.ordenes.Acciones
+import com.jarvis.asistente.ordenes.Frases
 import com.jarvis.asistente.ordenes.Interprete
+import com.jarvis.asistente.ordenes.Orden
 import com.jarvis.asistente.util.Registro
 import com.jarvis.asistente.voz.Detector
 import com.jarvis.asistente.voz.Habla
@@ -47,6 +49,7 @@ class JarvisService : Service() {
     private var pitido: ToneGenerator? = null
     private var ultimaDeteccion = 0L
     @Volatile private var saludosPedidos = false
+    private var ultimaCharla = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -154,54 +157,92 @@ class JarvisService : Service() {
         // En lugar del pitido, JARVIS contesta «Sí, señor» (o similar) con la voz Dave.
         // El reconocedor se abre recién cuando termina de hablar, para no escucharse a sí mismo.
         thread(name = "jarvis-saludo") {
-            val dijo = try { Habla.saludo() } catch (_: Exception) { false }
+            // Si hace más de 2 horas que no se habla con JARVIS, saluda según la hora del día.
+            val ahora = System.currentTimeMillis()
+            val largo = ahora - ultimaCharla > 2 * 60 * 60_000L
+            val dijo = try {
+                if (largo) Habla.preparada(Frases.saludoDelMomento()) else Habla.saludo()
+            } catch (_: Exception) { false }
             if (!dijo) { pitido?.startTone(ToneGenerator.TONE_PROP_BEEP, 120); Thread.sleep(150) }
-            handler.post { escucharOrden() }
+            ultimaCharla = ahora
+            handler.post { escucharOrden(seguimiento = false, silencios = 0) }
             // Si Dave se descargó después de encender la escucha, se preparan los saludos para la próxima.
             if (!dijo) Habla.prepararSaludos(this)
         }
     }
 
-    private fun escucharOrden() {
+    /**
+     * Escucha una orden. Después de cumplirla vuelve a escuchar sin necesidad de decir «Jarvis»
+     * (modo conversación), hasta que el usuario se despide («gracias», «eso es todo»…) o hay
+     * silencio prolongado (unos 15 segundos: [SILENCIOS_MAX] ventanas del reconocedor sin hablar).
+     */
+    private fun escucharOrden(seguimiento: Boolean, silencios: Int) {
         if (!activo || !atendiendo) return
-        run {
-            val o = oido ?: return
-            o.escuchar { texto, error, ms ->
-                val respuesta: String?
-                if (!texto.isNullOrBlank()) {
-                    frasesEntendidas++
-                    ultimaFrase = texto
-                    val palabras = texto.split(Regex("\\s+")).size
-                    Registro.anotar(this, parte, "Orden escuchada: $palabras palabras en $ms ms (el texto no se guarda)")
-                    respuesta = null
-                } else {
-                    fallos++
-                    ultimaFrase = null
-                    val motivo = Oido.describir(error ?: 0)
-                    Registro.anotar(this, parte, "No se entendió la orden: $motivo ($ms ms)")
-                    respuesta = when (error) {
-                        // Silencio después de «Sí, señor» (por ejemplo, «¿estás ahí, Jarvis?»): no dice nada más.
-                        android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> null
-                        android.speech.SpeechRecognizer.ERROR_NO_MATCH -> "Disculpe, señor, no le entendí."
-                        else -> "No pude escucharle, señor: $motivo."
-                    }
+        enConversacion = seguimiento
+        avisarCambio()
+        val o = oido ?: return
+        o.escuchar { texto, error, ms ->
+            if (!activo || !atendiendo) return@escuchar
+            if (texto.isNullOrBlank()) {
+                val silencio = error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                    (seguimiento && error == android.speech.SpeechRecognizer.ERROR_NO_MATCH)
+                if (silencio) {
+                    if (seguimiento && silencios + 1 < SILENCIOS_MAX) { escucharOrden(true, silencios + 1); return@escuchar }
+                    Registro.anotar(this, parte, if (seguimiento) "Fin de la conversación por silencio" else "Silencio después del saludo")
+                    terminarConversacion(null)
+                    return@escuchar
                 }
+                fallos++
+                ultimaFrase = null
+                val motivo = Oido.describir(error ?: 0)
+                Registro.anotar(this, parte, "No se entendió la orden: $motivo ($ms ms)")
+                val frase = if (error == android.speech.SpeechRecognizer.ERROR_NO_MATCH) Frases.noEntendi()
+                    else "No pude escucharle, señor: $motivo."
+                hablarYSeguir(frase, seguir = true)
+                return@escuchar
+            }
+            frasesEntendidas++
+            ultimaFrase = texto
+            ultimaCharla = System.currentTimeMillis()
+            val palabras = texto.split(Regex("\\s+")).size
+            Registro.anotar(this, parte, "Orden escuchada${if (seguimiento) " (conversación)" else ""}: $palabras palabras en $ms ms (el texto no se guarda)")
+            avisarCambio()
+            thread(name = "jarvis-accion") {
+                val orden = Interprete.interpretar(texto)
+                ultimaAccion = orden.tipo
+                val dicho = Acciones.ejecutar(this, orden)
+                val cierra = orden is Orden.Despedida || orden is Orden.Cancelar
+                handler.post {
+                    if (cierra) { Registro.anotar(this, parte, "Fin de la conversación por despedida"); terminarConversacion(dicho) }
+                    else hablarYSeguir(dicho, seguir = true)
+                }
+            }
+        }
+    }
+
+    /** Dice [frase] y, si [seguir], vuelve a escuchar en modo conversación. */
+    private fun hablarYSeguir(frase: String, seguir: Boolean) {
+        thread(name = "jarvis-habla") {
+            val inicio = System.currentTimeMillis()
+            val voz = try { Habla.decir(this, frase) } catch (e: Exception) { "error: ${e.message}" }
+            Registro.anotar(this, parte, "Respondió con voz $voz en ${System.currentTimeMillis() - inicio} ms")
+            handler.post { if (seguir && activo && atendiendo) escucharOrden(true, 0) }
+        }
+    }
+
+    /** Dice la despedida (si hay) y vuelve a esperar «Jarvis». */
+    private fun terminarConversacion(frase: String?) {
+        thread(name = "jarvis-fin") {
+            if (frase != null) {
+                val inicio = System.currentTimeMillis()
+                val voz = try { Habla.decir(this, frase) } catch (e: Exception) { "error: ${e.message}" }
+                Registro.anotar(this, parte, "Respondió con voz $voz en ${System.currentTimeMillis() - inicio} ms")
+            }
+            handler.post {
+                atendiendo = false
+                enConversacion = false
+                if (activo && !microfonoPausado) abrirMicrofono()
                 avisarCambio()
-                thread(name = "jarvis-habla") {
-                    val inicio = System.currentTimeMillis()
-                    val orden = texto?.takeIf { it.isNotBlank() }?.let { Interprete.interpretar(it) }
-                    val dicho = orden?.let { Acciones.ejecutar(this, it) } ?: respuesta
-                    if (orden != null) ultimaAccion = orden.tipo
-                    if (dicho != null) {
-                        val voz = try { Habla.decir(this, dicho) } catch (e: Exception) { "error: ${e.message}" }
-                        Registro.anotar(this, parte, "Respondió con voz $voz en ${System.currentTimeMillis() - inicio} ms")
-                    }
-                    handler.post {
-                        atendiendo = false
-                        if (activo && !microfonoPausado) abrirMicrofono()
-                        avisarCambio()
-                    }
-                }
             }
         }
     }
@@ -217,7 +258,7 @@ class JarvisService : Service() {
 
     private fun pausar() {
         if (!activo || microfonoPausado) return
-        oido?.cancelar(); atendiendo = false
+        oido?.cancelar(); atendiendo = false; enConversacion = false
         cerrarMicrofono()
         microfonoPausado = true
         Registro.anotar(this, parte, "Micrófono en pausa")
@@ -320,6 +361,9 @@ class JarvisService : Service() {
         @Volatile var microfonoPausado = false; private set
         @Volatile var bloques = 0L; private set
         @Volatile var atendiendo = false; private set
+        @Volatile var enConversacion = false; private set
+        /** Ventanas seguidas del reconocedor sin que se hable antes de cerrar la conversación (~5 s cada una). */
+        const val SILENCIOS_MAX = 3
         @Volatile var detecciones = 0; private set
         @Volatile var frasesEntendidas = 0; private set
         @Volatile var fallos = 0; private set

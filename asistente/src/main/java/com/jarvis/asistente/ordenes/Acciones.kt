@@ -55,12 +55,13 @@ object Acciones {
         }
         is Orden.Linterna -> linterna(ctx, o.encender)
         is Orden.Volumen -> volumen(ctx, o)
-        Orden.Gracias -> listOf("A su servicio, señor.", "Para eso estoy, señor.", "Un placer, señor.").random()
-        Orden.Cancelar -> "Como diga, señor."
+        Orden.Despedida -> Frases.despedida()
+        Orden.Cancelar -> Frases.cancelar()
+        is Orden.QuitarAlarma -> quitarAlarma(ctx, o.hora, o.minuto)
         is Orden.Temporizador -> temporizador(ctx, o.segundos)
         is Orden.Alarma -> alarma(ctx, o.hora, o.minuto)
         is Orden.AbrirApp -> abrir(ctx, o.nombre)
-        Orden.Desconocida -> "Disculpe, señor, todavía no sé hacer eso."
+        Orden.Desconocida -> Frases.noSe()
     }
 
     // ---------------------------------------------------------------- riesgo bajo
@@ -129,10 +130,22 @@ object Acciones {
             .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
             .putExtra(AlarmClock.EXTRA_MESSAGE, "JARVIS")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        val hh = if (h % 12 == 0) 12 else h % 12
-        val momento = when (h) { in 0..5 -> "de la madrugada"; in 6..11 -> "de la mañana"; in 12..19 -> "de la tarde"; else -> "de la noche" }
-        val mm = when (m) { 0 -> ""; 15 -> " y cuarto"; 30 -> " y media"; else -> " y $m" }
-        return "Alarma para ${if (hh == 1) "la una" else "las $hh"}$mm $momento, señor."
+        return "Alarma para ${horaHablada(h, m)}, señor."
+    }
+
+    private fun quitarAlarma(ctx: Context, h: Int?, m: Int?): String {
+        if (!puedeAbrir(ctx)) return SIN_PERMISO
+        val i = Intent(AlarmClock.ACTION_DISMISS_ALARM).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+        if (h != null) {
+            i.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_TIME)
+                .putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, m ?: 0)
+        } else {
+            i.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_NEXT)
+        }
+        ctx.startActivity(i)
+        return if (h != null) "Desactivé la alarma de ${horaHablada(h, m ?: 0)}, señor."
+            else "Desactivé la próxima alarma, señor."
     }
 
     private fun abrir(ctx: Context, nombre: String): String {
@@ -150,6 +163,14 @@ object Acciones {
         val i = pm.getLaunchIntentForPackage(info.packageName) ?: return "No puedo abrir esa aplicación, señor."
         ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return "Abriendo ${elegida.first.loadLabel(pm)}, señor."
+    }
+
+    /** 7:30 → «las 7 y media de la mañana»; 13:00 → «la una de la tarde». */
+    private fun horaHablada(h: Int, m: Int): String {
+        val hh = if (h % 12 == 0) 12 else h % 12
+        val momento = when (h) { in 0..5 -> "de la madrugada"; in 6..11 -> "de la mañana"; in 12..19 -> "de la tarde"; else -> "de la noche" }
+        val mm = when (m) { 0 -> ""; 15 -> " y cuarto"; 30 -> " y media"; else -> " y $m" }
+        return "${if (hh == 1) "la una" else "las $hh"}$mm $momento"
     }
 
     private fun duracionHablada(s: Int): String {
