@@ -23,6 +23,15 @@ object VozPropia {
     fun elegir(ctx: Context, si: Boolean) = prefs(ctx).edit().putBoolean("voz_propia", si).apply()
     fun activa(ctx: Context) = elegida(ctx) && cantidad(ctx) > 0
 
+    /** Voz Piper entrenada con el timbre del señor (para todo lo que no está grabado). */
+    fun dirPiper(ctx: Context) = File(ctx.filesDir, "voz_piper").apply { mkdirs() }
+    fun hayPiper(ctx: Context) = File(dirPiper(ctx), "tokens.txt").exists() && (dirPiper(ctx).listFiles { f -> f.name.endsWith(".onnx") }?.isNotEmpty() == true)
+    fun piperElegida(ctx: Context) = prefs(ctx).getBoolean("voz_piper_propia", false)
+    fun elegirPiper(ctx: Context, si: Boolean) = prefs(ctx).edit().putBoolean("voz_piper_propia", si).apply()
+    fun piperActiva(ctx: Context) = piperElegida(ctx) && hayPiper(ctx) &&
+        com.jarvis.asistente.modelos.Modelos.instalado(ctx, com.jarvis.asistente.modelos.Modelos.Modelo.VOZ_DAVE)
+    fun borrarPiper(ctx: Context) { dirPiper(ctx).deleteRecursively(); elegirPiper(ctx, false) }
+
     private fun carpeta(ctx: Context) = File(ctx.filesDir, "voz_propia").apply { mkdirs() }
     private fun clave(texto: String) =
         MessageDigest.getInstance("SHA-1").digest(texto.trim().toByteArray()).joinToString("") { "%02x".format(it) }
@@ -60,11 +69,15 @@ object VozPropia {
         return l.distinct()
     }
 
-    /** Importa el paquete del cuaderno (frases.json + wav). Devuelve cuántas frases quedaron. */
-    fun importar(ctx: Context, uri: Uri, progreso: (String) -> Unit): Int {
+    /**
+     * Importa un paquete del cuaderno: frases (frases.json + wav) o la voz Piper entrenada (.onnx + tokens.txt).
+     * Devuelve el mensaje para el señor.
+     */
+    fun importar(ctx: Context, uri: Uri, progreso: (String) -> Unit): String {
         val dir = carpeta(ctx)
         val tmp = File(ctx.cacheDir, "voz_import").apply { deleteRecursively(); mkdirs() }
         var indice: JSONArray? = null
+        var onnx: File? = null; var tokens: File? = null
         ctx.contentResolver.openInputStream(uri).use { ins ->
             ZipInputStream(ins!!.buffered()).use { z ->
                 var n = 0
@@ -74,12 +87,25 @@ object VozPropia {
                     if (e.isDirectory || nombre.isEmpty() || nombre.contains("..")) continue
                     when {
                         nombre == "frases.json" -> indice = JSONArray(z.readBytes().toString(Charsets.UTF_8))
+                        nombre.endsWith(".onnx") -> { onnx = File(tmp, nombre); onnx!!.outputStream().use { z.copyTo(it) } }
+                        nombre == "tokens.txt" -> { tokens = File(tmp, nombre); tokens!!.outputStream().use { z.copyTo(it) } }
                         nombre.endsWith(".wav") -> { File(tmp, nombre).outputStream().use { z.copyTo(it) }; if (++n % 100 == 0) progreso("Leyendo: $n grabaciones…") }
                     }
                 }
             }
         }
-        val idx = indice ?: throw IllegalArgumentException("El ZIP no trae frases.json: ¿es el paquete del cuaderno?")
+        val m = onnx; val tk = tokens
+        if (m != null && tk != null) {
+            val d = dirPiper(ctx); d.deleteRecursively(); d.mkdirs()
+            m.copyTo(File(d, "jarvis_propia.onnx")); tk.copyTo(File(d, "tokens.txt"))
+            tmp.deleteRecursively()
+            elegirPiper(ctx, true)
+            Registro.anotar(ctx, "Voz", "Voz Piper propia importada (${File(d, "jarvis_propia.onnx").length() / 1_000_000} MB)")
+            return if (com.jarvis.asistente.modelos.Modelos.instalado(ctx, com.jarvis.asistente.modelos.Modelos.Modelo.VOZ_DAVE))
+                "Listo: su voz Piper ya dice todo lo que no está grabado."
+            else "Importada, pero necesita tener Dave descargado (usa sus datos de pronunciación)."
+        }
+        val idx = indice ?: throw IllegalArgumentException("El ZIP no trae frases.json ni una voz .onnx: ¿es un paquete del cuaderno?")
         var ok = 0
         for (i in 0 until idx.length()) {
             val o = idx.getJSONObject(i)
@@ -90,7 +116,8 @@ object VozPropia {
         tmp.deleteRecursively()
         contar(ctx)
         Registro.anotar(ctx, "Voz", "Voz propia importada: $ok frases")
-        return ok
+        elegir(ctx, true)
+        return "Listo: $ok frases con su voz. JARVIS ya las usa."
     }
 
     /** Lee un WAV PCM de 16 bits mono (busca los bloques «fmt » y «data»). */

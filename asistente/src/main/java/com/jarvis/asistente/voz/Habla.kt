@@ -23,6 +23,8 @@ import java.util.concurrent.TimeUnit
  */
 object Habla {
     private var dave: OfflineTts? = null
+    /** Qué modelo Piper está cargado ("dave" o "propia"): si el señor cambia de voz, se recarga. */
+    private var cargada = ""
     private var sistema: TextToSpeech? = null
 
     /** Respuestas a «Jarvis», con el estilo de un mayordomo británico. Cortas para no demorar. */
@@ -40,7 +42,7 @@ object Habla {
         if (todos.all { it in saludosListos }) return true
         if (!Modelos.instalado(ctx, Modelos.Modelo.VOZ_DAVE)) return false
         return try {
-            val tts = dave ?: cargarDave(ctx).also { dave = it }
+            val tts = piper(ctx)
             todos.forEach { t -> val g = tts.generate(t, sid = 0, speed = 1.0f); saludosListos[t] = g.samples to g.sampleRate }
             true
         } catch (_: Throwable) { false }
@@ -78,17 +80,18 @@ object Habla {
     fun decir(ctx: Context, texto: String): String {
         app = ctx.applicationContext
         if (VozPropia.activa(ctx)) VozPropia.partes(ctx, texto)?.let { l -> l.forEach { (m, f) -> reproducirPcm(m, f) }; return "propia" }
-        if (VozGemini.activa(ctx)) {
+        // Con la voz entrenada del señor no se mezcla Gemini: lo no grabado lo dice su voz Piper.
+        if (VozGemini.activa(ctx) && !VozPropia.piperActiva(ctx)) {
             val pcm = VozGemini.enCache(ctx, texto)
                 ?: if (VozGemini.tambienNuevas(ctx)) VozGemini.generar(ctx, texto, 5_000) else null
             if (pcm != null) { reproducirPcm(pcm, VozGemini.FRECUENCIA); return "Gemini" }
         }
         if (Modelos.instalado(ctx, Modelos.Modelo.VOZ_DAVE)) {
             try {
-                val tts = dave ?: cargarDave(ctx).also { dave = it }
+                val tts = piper(ctx)
                 val g = tts.generate(texto, sid = 0, speed = 1.0f)
                 reproducir(g.samples, g.sampleRate)
-                return "Dave"
+                return if (cargada == "propia") "Piper propia" else "Dave"
             } catch (_: Throwable) {
                 dave = null
             }
@@ -97,12 +100,24 @@ object Habla {
         return "sistema"
     }
 
-    private fun cargarDave(ctx: Context): OfflineTts {
+    /** El modelo Piper a usar: la voz Piper entrenada con el timbre del señor, si la eligió; si no, Dave. */
+    private fun piper(ctx: Context): OfflineTts {
+        val quiere = if (VozPropia.piperActiva(ctx)) "propia" else "dave"
+        if (dave != null && cargada != quiere) {
+            try { dave?.release() } catch (_: Throwable) {}
+            dave = null; saludosListos.clear()
+        }
+        return dave ?: cargarDave(ctx, quiere == "propia").also { dave = it; cargada = quiere }
+    }
+
+    private fun cargarDave(ctx: Context, propia: Boolean = false): OfflineTts {
         val d = Modelos.dirVoz(ctx)
-        val modelo = d.listFiles { f -> f.name.endsWith(".onnx") }?.firstOrNull()?.absolutePath
+        val dirModelo = if (propia) VozPropia.dirPiper(ctx) else d
+        val modelo = dirModelo.listFiles { f -> f.name.endsWith(".onnx") }?.firstOrNull()?.absolutePath
             ?: throw IllegalStateException("sin modelo de voz")
+        // La voz propia reutiliza los datos de pronunciación (espeak-ng) que vienen con Dave.
         val mc = OfflineTtsModelConfig(
-            vits = OfflineTtsVitsModelConfig(model = modelo, tokens = File(d, "tokens.txt").absolutePath,
+            vits = OfflineTtsVitsModelConfig(model = modelo, tokens = File(dirModelo, "tokens.txt").absolutePath,
                 dataDir = File(d, "espeak-ng-data").absolutePath),
             numThreads = 4)
         return OfflineTts(null, OfflineTtsConfig(model = mc))

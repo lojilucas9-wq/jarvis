@@ -57,10 +57,16 @@ class PaginaAjustes(private val a: MainActivity) {
                 a.startActivity(android.content.Intent(a, MiVozActivity::class.java)) },
             pz.filaLista("2. Clonarla en Google Colab", "Abre el cuaderno (gratis, en su cuenta de Google)", pz.flecha()) {
                 a.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(COLAB))) },
-            pz.filaLista("3. Importar el paquete de voz", "El ZIP «jarvis_voz_paquete» que crea el cuaderno", pz.flecha(), ultimo = nPropia == 0) { a.importarVoz() },
-            *(if (nPropia > 0) arrayOf(pz.filaLista("Borrar mi voz", "Quita las frases importadas del teléfono", pz.flecha(), ultimo = true, colorSub = Tema.CORAL) {
-                a.dialogo().setTitle("¿Borrar su voz?").setMessage("Se borran las $nPropia frases del teléfono. Puede volver a importarlas.")
-                    .setPositiveButton("Borrar") { _, _ -> VozPropia.borrar(a); VozPropia.elegir(a, false); a.refrescar() }
+            pz.filaLista("3. Importar un paquete", "«jarvis_voz_paquete» (frases) o «jarvis_voz_piper» (voz entrenada)", pz.flecha()) { a.importarVoz() },
+            pz.filaLista("Voz entrenada para lo demás", if (!VozPropia.hayPiper(a)) "Todavía no importó la voz Piper entrenada"
+                else if (VozPropia.piperElegida(a)) "Las frases libres también con su timbre" else "Apagado: lo libre lo dice Gemini o Dave",
+                pz.Interruptor(VozPropia.piperElegida(a) && VozPropia.hayPiper(a), "Usar mi voz entrenada") { si ->
+                    if (si && !VozPropia.hayPiper(a)) { a.aviso("Primero importe «jarvis_voz_piper.zip»."); a.refrescar(); return@Interruptor }
+                    VozPropia.elegirPiper(a, si); a.refrescar()
+                }, ultimo = nPropia == 0 && !VozPropia.hayPiper(a)),
+            *(if (nPropia > 0 || VozPropia.hayPiper(a)) arrayOf(pz.filaLista("Borrar mi voz", "Quita las frases importadas del teléfono", pz.flecha(), ultimo = true, colorSub = Tema.CORAL) {
+                a.dialogo().setTitle("¿Borrar su voz?").setMessage("Se borran las frases y la voz entrenada del teléfono. Puede volver a importarlas.")
+                    .setPositiveButton("Borrar") { _, _ -> VozPropia.borrar(a); VozPropia.elegir(a, false); VozPropia.borrarPiper(a); a.refrescar() }
                     .setNegativeButton("Cancelar", null).show()
             }) else emptyArray()))
 

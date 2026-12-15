@@ -307,9 +307,7 @@ class MainActivity : Activity() {
                 aviso("Importando su voz… puede tardar un minuto.")
                 kotlin.concurrent.thread {
                     val msg = try {
-                        val n = com.jarvis.asistente.voz.VozPropia.importar(this, uri) { p -> ui.post { aviso(p) } }
-                        com.jarvis.asistente.voz.VozPropia.elegir(this, true)
-                        "Listo: $n frases con su voz. JARVIS ya las usa."
+                        com.jarvis.asistente.voz.VozPropia.importar(this, uri) { p -> ui.post { aviso(p) } }
                     } catch (e: Exception) { "No se pudo importar: ${e.message}" }
                     ui.post { aviso(msg); refrescar() }
                 }
