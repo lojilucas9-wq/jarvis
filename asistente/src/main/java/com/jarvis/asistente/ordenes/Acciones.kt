@@ -133,8 +133,7 @@ object Acciones {
         Orden.Fecha -> fecha()
         Orden.Bateria -> {
             val bm = ctx.getSystemService(BatteryManager::class.java)
-            val n = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-            "La batería está al $n por ciento${if (bm.isCharging) ", y cargando" else ""}, señor."
+            bateria(bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY), bm.isCharging)
         }
         is Orden.Linterna -> linterna(ctx, o.encender)
         is Orden.Volumen -> volumen(ctx, o)
@@ -194,12 +193,18 @@ object Acciones {
 
     private fun hora(): String {
         val c = Calendar.getInstance()
-        val h24 = c.get(Calendar.HOUR_OF_DAY); val m = c.get(Calendar.MINUTE)
+        return hora(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
+    }
+
+    /** «Son las 7 y media de la mañana, señor.» (también la usa la voz propia para grabarlas todas). */
+    fun hora(h24: Int, m: Int): String {
         val h = if (h24 % 12 == 0) 12 else h24 % 12
         val momento = when (h24) { in 0..5 -> "de la madrugada"; in 6..11 -> "de la mañana"; in 12..19 -> "de la tarde"; else -> "de la noche" }
         val minutos = when (m) { 0 -> " en punto"; 15 -> " y cuarto"; 30 -> " y media"; else -> " y $m" }
         return if (h == 1) "Es la una$minutos $momento, señor." else "Son las $h$minutos $momento, señor."
     }
+
+    fun bateria(n: Int, cargando: Boolean) = "La batería está al $n por ciento${if (cargando) ", y cargando" else ""}, señor."
 
     private fun fecha(): String {
         val c = Calendar.getInstance()

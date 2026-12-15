@@ -274,6 +274,9 @@ class MainActivity : Activity() {
     fun elegirContacto() = try { startActivityForResult(Intent(Intent.ACTION_PICK, ContactsContract.Contacts.CONTENT_URI), ELEGIR_CONTACTO) }
         catch (_: Exception) { aviso("No se pudo abrir la agenda") }
 
+    fun importarVoz() = startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("application/zip"), IMPORTAR_VOZ)
+
     fun elegirSonido() {
         dialogo().setTitle("Sonido del despertador").setItems(arrayOf("Un tono de alarma", "Una canción del teléfono", "El tono del teléfono")) { _, i ->
             when (i) {
@@ -298,6 +301,18 @@ class MainActivity : Activity() {
                 val nombre = uri?.let { try { RingtoneManager.getRingtone(this, it)?.getTitle(this) } catch (_: Exception) { null } } ?: "Tono elegido"
                 Despertador.elegirSonido(this, uri, nombre)
                 Registro.anotar(this, "Ajustes", "Sonido del despertador cambiado")
+            }
+            IMPORTAR_VOZ -> {
+                val uri = data.data ?: return
+                aviso("Importando su voz… puede tardar un minuto.")
+                kotlin.concurrent.thread {
+                    val msg = try {
+                        val n = com.jarvis.asistente.voz.VozPropia.importar(this, uri) { p -> ui.post { aviso(p) } }
+                        com.jarvis.asistente.voz.VozPropia.elegir(this, true)
+                        "Listo: $n frases con su voz. JARVIS ya las usa."
+                    } catch (e: Exception) { "No se pudo importar: ${e.message}" }
+                    ui.post { aviso(msg); refrescar() }
+                }
             }
             ELEGIR_CANCION -> {
                 val uri = data.data ?: return
@@ -353,5 +368,6 @@ class MainActivity : Activity() {
         private const val ELEGIR_CONTACTO = 7
         private const val ELEGIR_TONO = 8
         private const val ELEGIR_CANCION = 9
+        const val IMPORTAR_VOZ = 47
     }
 }

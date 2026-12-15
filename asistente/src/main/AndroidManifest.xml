@@ -91,6 +91,8 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <activity android:name=".ui.MiVozActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
+
         <!-- Pantalla de alarma: aparece encima del bloqueo y enciende la pantalla. -->
         <activity
             android:name=".despertador.SonandoActivity"

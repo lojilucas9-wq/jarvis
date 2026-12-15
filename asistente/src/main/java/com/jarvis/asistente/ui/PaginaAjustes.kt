@@ -17,11 +17,15 @@ import com.jarvis.asistente.util.Registro
 import com.jarvis.asistente.util.Resumen
 import com.jarvis.asistente.voz.Habla
 import com.jarvis.asistente.voz.VozGemini
+import com.jarvis.asistente.voz.VozPropia
 import com.jarvis.asistente.ordenes.Frases
 import kotlin.concurrent.thread
 
 /** Pestaña Ajustes: escucha, voz y modelos, Gemini, clima, permisos y registro, en grupos. */
 class PaginaAjustes(private val a: MainActivity) {
+    companion object {
+        const val COLAB = "https://colab.research.google.com/github/lojilucas9-wq/jarvis/blob/main/voz_propia/clonar_voz_jarvis.ipynb"
+    }
     private val pz = a.pz
 
     fun vista(): View {
@@ -42,6 +46,24 @@ class PaginaAjustes(private val a: MainActivity) {
         val fijas = Habla.SALUDOS + Frases.SALUDOS_DEL_MOMENTO + Frases.FIJAS
         val nombreVoz = VozGemini.nombre(a)
         val descVoz = VozGemini.VOCES.firstOrNull { it.first == nombreVoz }?.second ?: ""
+        val nPropia = VozPropia.cantidad(a)
+        pz.grupo(col, "Mi voz (clonada)",
+            pz.filaLista("Hablar con mi voz", if (nPropia == 0) "Todavía no importó su voz" else "$nPropia frases guardadas · lo demás lo dice Gemini o Dave",
+                pz.Interruptor(VozPropia.elegida(a) && nPropia > 0, "Usar mi voz") { si ->
+                    if (si && VozPropia.cantidad(a) == 0) { a.aviso("Primero importe el paquete de su voz."); a.refrescar(); return@Interruptor }
+                    VozPropia.elegir(a, si); a.refrescar()
+                }),
+            pz.filaLista("1. Grabar mi voz", "8 frases leídas con calma, sin ruido", pz.flecha()) {
+                a.startActivity(android.content.Intent(a, MiVozActivity::class.java)) },
+            pz.filaLista("2. Clonarla en Google Colab", "Abre el cuaderno (gratis, en su cuenta de Google)", pz.flecha()) {
+                a.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(COLAB))) },
+            pz.filaLista("3. Importar el paquete de voz", "El ZIP «jarvis_voz_paquete» que crea el cuaderno", pz.flecha(), ultimo = nPropia == 0) { a.importarVoz() },
+            *(if (nPropia > 0) arrayOf(pz.filaLista("Borrar mi voz", "Quita las frases importadas del teléfono", pz.flecha(), ultimo = true, colorSub = Tema.CORAL) {
+                a.dialogo().setTitle("¿Borrar su voz?").setMessage("Se borran las $nPropia frases del teléfono. Puede volver a importarlas.")
+                    .setPositiveButton("Borrar") { _, _ -> VozPropia.borrar(a); VozPropia.elegir(a, false); a.refrescar() }
+                    .setNegativeButton("Cancelar", null).show()
+            }) else emptyArray()))
+
         pz.grupo(col, "Voz de Gemini",
             pz.filaLista("Hablar con la voz de Gemini", if (!hayClave) "Falta la clave de Gemini (abajo)" else if (vg) "Si no se puede, habla Dave" else "Apagado: habla Dave",
                 pz.Interruptor(vg, "Usar la voz de Gemini") { si ->

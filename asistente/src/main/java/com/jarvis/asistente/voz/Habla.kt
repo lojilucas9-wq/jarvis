@@ -57,6 +57,7 @@ object Habla {
 
     /** Dice un saludo al azar ya preparado. Devuelve false si no hay ninguno listo. */
     fun saludo(): Boolean {
+        app?.let { c -> if (VozPropia.activa(c)) SALUDOS.shuffled().firstNotNullOfOrNull { VozPropia.audio(c, it) }?.let { (m, f) -> reproducirPcm(m, f); return true } }
         SALUDOS.shuffled().firstNotNullOfOrNull { deGemini(it) }?.let { reproducirPcm(it, VozGemini.FRECUENCIA); return true }
         val (m, f) = synchronized(this) { SALUDOS.mapNotNull { saludosListos[it] }.randomOrNull() } ?: return false
         reproducir(m, f)
@@ -65,6 +66,7 @@ object Habla {
 
     /** Dice una frase ya preparada (por ejemplo «Buenas noches, señor.»). false si no está lista. */
     fun preparada(texto: String): Boolean {
+        app?.let { c -> if (VozPropia.activa(c)) VozPropia.audio(c, texto)?.let { (m, f) -> reproducirPcm(m, f); return true } }
         deGemini(texto)?.let { reproducirPcm(it, VozGemini.FRECUENCIA); return true }
         val (m, f) = synchronized(this) { saludosListos[texto] } ?: return false
         reproducir(m, f)
@@ -75,6 +77,7 @@ object Habla {
     @Synchronized
     fun decir(ctx: Context, texto: String): String {
         app = ctx.applicationContext
+        if (VozPropia.activa(ctx)) VozPropia.partes(ctx, texto)?.let { l -> l.forEach { (m, f) -> reproducirPcm(m, f) }; return "propia" }
         if (VozGemini.activa(ctx)) {
             val pcm = VozGemini.enCache(ctx, texto)
                 ?: if (VozGemini.tambienNuevas(ctx)) VozGemini.generar(ctx, texto, 5_000) else null
