@@ -1,0 +1,97 @@
+package com.jarvis.asistente.voz
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import com.jarvis.asistente.modelos.Modelos
+import com.k2fsa.sherpa.onnx.OfflineTts
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * Voz de JARVIS. Principal: Piper «Dave» con sherpa-onnx, sin internet. Respaldo: la voz del
+ * sistema, si Dave no está descargada o falla. Es un módulo intercambiable (decisión 4 de la Fase 1).
+ * [decir] bloquea hasta terminar de hablar: llamarla fuera del hilo principal.
+ */
+object Habla {
+    private var dave: OfflineTts? = null
+    private var sistema: TextToSpeech? = null
+
+    /** Devuelve qué voz se usó. */
+    @Synchronized
+    fun decir(ctx: Context, texto: String): String {
+        if (Modelos.instalado(ctx, Modelos.Modelo.VOZ_DAVE)) {
+            try {
+                val tts = dave ?: cargarDave(ctx).also { dave = it }
+                val g = tts.generate(texto, sid = 0, speed = 1.0f)
+                reproducir(g.samples, g.sampleRate)
+                return "Dave"
+            } catch (_: Throwable) {
+                dave = null
+            }
+        }
+        decirSistema(ctx, texto)
+        return "sistema"
+    }
+
+    private fun cargarDave(ctx: Context): OfflineTts {
+        val d = Modelos.dirVoz(ctx)
+        val modelo = d.listFiles { f -> f.name.endsWith(".onnx") }?.firstOrNull()?.absolutePath
+            ?: throw IllegalStateException("sin modelo de voz")
+        val mc = OfflineTtsModelConfig(
+            vits = OfflineTtsVitsModelConfig(model = modelo, tokens = File(d, "tokens.txt").absolutePath,
+                dataDir = File(d, "espeak-ng-data").absolutePath),
+            numThreads = 4)
+        return OfflineTts(null, OfflineTtsConfig(model = mc))
+    }
+
+    private fun reproducir(muestras: FloatArray, frecuencia: Int) {
+        val pcm = ShortArray(muestras.size) { (muestras[it].coerceIn(-1f, 1f) * 32767).toInt().toShort() }
+        val t = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(frecuencia).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(maxOf(pcm.size * 2, 4)).build()
+        try {
+            t.write(pcm, 0, pcm.size)
+            t.play()
+            Thread.sleep(pcm.size * 1000L / frecuencia + 200)
+            t.stop()
+        } finally { t.release() }
+    }
+
+    private fun decirSistema(ctx: Context, texto: String) {
+        val listo = CountDownLatch(1)
+        val tts = sistema ?: run {
+            val inicio = CountDownLatch(1)
+            val nuevo = TextToSpeech(ctx.applicationContext) { inicio.countDown() }
+            inicio.await(5, TimeUnit.SECONDS)
+            nuevo.language = Locale.forLanguageTag("es-AR")
+            sistema = nuevo
+            nuevo
+        }
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) = listo.countDown()
+            @Deprecated("Deprecated in Java") override fun onError(utteranceId: String?) = listo.countDown()
+        })
+        tts.speak(texto, TextToSpeech.QUEUE_FLUSH, null, "jarvis")
+        listo.await(20, TimeUnit.SECONDS)
+    }
+
+    fun liberar() {
+        synchronized(this) {
+            dave?.release(); dave = null
+            sistema?.shutdown(); sistema = null
+        }
+    }
+}

@@ -3,12 +3,15 @@ package com.jarvis.asistente.modelos
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import android.os.PowerManager
 import com.jarvis.asistente.util.Descargas
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 
 /**
  * Modelos grandes que no van dentro del APK: se descargan una vez con Wi-Fi y quedan en la
@@ -50,10 +53,40 @@ object Modelos {
 
     fun espacioLibreMb(ctx: Context) = ctx.filesDir.usableSpace / 1_000_000
 
-    fun descargar(ctx: Context, m: Modelo, progreso: (String) -> Unit) = when (m) {
-        Modelo.VOZ_DAVE -> bajarVoz(ctx, progreso)
-        Modelo.GEMMA_E2B -> bajarGemma(ctx, progreso)
+    /**
+     * Descarga con reintentos: si la conexión se corta, espera y retoma desde donde quedó
+     * (hasta [INTENTOS] veces). Mantiene el Wi-Fi y el procesador despiertos mientras dura.
+     */
+    fun descargar(ctx: Context, m: Modelo, progreso: (String) -> Unit, alReintentar: (Int, String) -> Unit) {
+        val wifi = (ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+            .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "jarvis:descarga")
+        val cpu = ctx.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:descarga")
+        wifi.acquire(); cpu.acquire(3 * 60 * 60_000L)
+        try {
+            var intento = 1
+            while (true) {
+                try {
+                    when (m) {
+                        Modelo.VOZ_DAVE -> bajarVoz(ctx, progreso)
+                        Modelo.GEMMA_E2B -> bajarGemma(ctx, progreso)
+                    }
+                    return
+                } catch (e: IOException) {
+                    if (intento >= INTENTOS) throw e
+                    alReintentar(intento, e.message ?: e.javaClass.simpleName)
+                    progreso("Se cortó la conexión; reintento ${intento + 1} de $INTENTOS en 5 s…")
+                    Thread.sleep(5000)
+                    intento++
+                }
+            }
+        } finally {
+            if (wifi.isHeld) wifi.release()
+            if (cpu.isHeld) cpu.release()
+        }
     }
+
+    private const val INTENTOS = 20
 
     fun borrar(ctx: Context, m: Modelo) {
         when (m) {
@@ -95,7 +128,8 @@ object Modelos {
         val elegido = nombres.firstOrNull { it == "$prefijo.litertlm" }
             ?: nombres.filterNot { n -> listOf("web", "npu", "qualcomm", "mediatek").any { n.contains(it, true) } }.firstOrNull()
             ?: throw RuntimeException("No encontré el archivo del modelo")
-        dirGemma(ctx).listFiles()?.forEach { it.delete() }
+        // Se borran otros modelos, pero no el «.part» de este, para poder retomarlo.
+        dirGemma(ctx).listFiles()?.filter { !it.name.startsWith(elegido) }?.forEach { it.delete() }
         val destino = File(dirGemma(ctx), elegido)
         Descargas.bajar("https://huggingface.co/litert-community/$REPO_GEMMA/resolve/main/$elegido", destino) { l, t ->
             progreso("Descargando: ${l / 1_000_000} de ${if (t > 0) t / 1_000_000 else "?"} MB")

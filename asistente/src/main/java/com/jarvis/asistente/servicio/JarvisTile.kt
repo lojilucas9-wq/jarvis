@@ -17,7 +17,7 @@ class JarvisTile : TileService() {
     override fun onClick() {
         if (JarvisService.activo) {
             Registro.anotar(this, "Ajustes rápidos", "Apagar escucha")
-            JarvisService.apagar(this)
+            JarvisService.apagar(this, "desde ajustes rápidos")
             qsTile?.apply { state = Tile.STATE_INACTIVE; updateTile() }
             return
         }

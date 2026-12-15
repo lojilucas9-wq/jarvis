@@ -13,8 +13,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.ToneGenerator
 import android.os.BatteryManager
 import android.os.Handler
 import android.os.IBinder
@@ -22,12 +24,16 @@ import android.os.Looper
 import android.service.quicksettings.TileService
 import com.jarvis.asistente.MainActivity
 import com.jarvis.asistente.util.Registro
+import com.jarvis.asistente.voz.Detector
+import com.jarvis.asistente.voz.Habla
+import com.jarvis.asistente.voz.Oido
 import kotlin.concurrent.thread
 
 /**
- * Servicio de escucha de JARVIS. En la etapa 1 solo mantiene el micrófono abierto y cuenta
- * cuánto audio recibe (el audio se descarta al instante, nunca se guarda). En la etapa 2 aquí
- * se conectará el detector «Jarvis».
+ * Servicio de escucha de JARVIS (etapa 2): el micrófono pasa cada bloque de audio al detector
+ * «Jarvis». Al detectarlo, cierra su micrófono, abre el reconocedor sin conexión, repite en voz
+ * alta lo que entendió y vuelve a escuchar. El audio se descarta al instante y nunca se guarda;
+ * lo entendido queda solo en memoria (para mostrarlo en pantalla) y no se anota en el registro.
  */
 class JarvisService : Service() {
     private val parte = "Escucha"
@@ -35,12 +41,15 @@ class JarvisService : Service() {
     @Volatile private var leyendo = false
     private var hilo: Thread? = null
     private var bloquesEnLatido = 0L
+    private var oido: Oido? = null
+    private var pitido: ToneGenerator? = null
+    private var ultimaDeteccion = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACCION_APAGAR -> { apagar("desde la notificación"); return START_NOT_STICKY }
+            ACCION_APAGAR -> { apagar(intent.getStringExtra(EXTRA_ORIGEN) ?: "desde la notificación"); return START_NOT_STICKY }
             ACCION_PAUSAR -> { pausar(); return START_NOT_STICKY }
             ACCION_REANUDAR -> { reanudar(); return START_NOT_STICKY }
         }
@@ -62,6 +71,9 @@ class JarvisService : Service() {
         }
         activo = true
         microfonoPausado = false
+        atendiendo = false
+        oido = Oido(this)
+        pitido = try { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) } catch (_: Exception) { null }
         abrirMicrofono()
         Registro.anotar(this, parte, "ENCENDIDA. ${bateria()}")
         handler.postDelayed(latido, LATIDO_MS)
@@ -85,20 +97,84 @@ class JarvisService : Service() {
         }
         leyendo = true
         hilo = thread(name = "jarvis-microfono") {
-            val buf = ShortArray(1280) // 80 ms a 16 kHz
+            val detector = try { Detector(this) } catch (e: Exception) {
+                Registro.anotar(this, parte, "ERROR al cargar el detector: ${e.message}")
+                null
+            }
+            val buf = ShortArray(Detector.BLOQUE) // 80 ms a 16 kHz
+            var detectado = false
             try {
                 rec.startRecording()
                 while (leyendo) {
-                    val n = rec.read(buf, 0, buf.size)
-                    if (n > 0) bloques++
-                    // Etapa 2: aquí se le pasará `buf` al detector. Ahora se descarta.
+                    var leidos = 0
+                    while (leidos < buf.size && leyendo) {
+                        val n = rec.read(buf, leidos, buf.size - leidos)
+                        if (n <= 0) break
+                        leidos += n
+                    }
+                    if (leidos < buf.size) continue
+                    bloques++
+                    val puntaje = detector?.procesar(buf) ?: 0f
+                    val ahora = System.currentTimeMillis()
+                    if (puntaje >= Detector.UMBRAL && ahora - ultimaDeteccion > 2000) {
+                        ultimaDeteccion = ahora
+                        detecciones++
+                        Registro.anotar(this, parte, "«Jarvis» detectado (puntaje ${"%.2f".format(puntaje)}, pantalla ${pantalla()})")
+                        detectado = true
+                        leyendo = false
+                    }
                 }
             } finally {
                 try { rec.stop() } catch (_: Exception) {}
                 rec.release()
+                detector?.close()
             }
+            if (detectado) handler.post { atender() }
         }
     }
+
+    /** Después de «Jarvis»: pitido, reconocedor, respuesta en voz alta y vuelta a escuchar. */
+    private fun atender() {
+        hilo = null
+        if (!activo) return
+        atendiendo = true
+        avisarCambio()
+        pitido?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+        handler.postDelayed({
+            val o = oido ?: return@postDelayed
+            o.escuchar { texto, error, ms ->
+                val respuesta: String
+                if (!texto.isNullOrBlank()) {
+                    frasesEntendidas++
+                    ultimaFrase = texto
+                    val palabras = texto.split(Regex("\\s+")).size
+                    Registro.anotar(this, parte, "Orden escuchada: $palabras palabras en $ms ms (el texto no se guarda)")
+                    respuesta = "Entendí: $texto"
+                } else {
+                    fallos++
+                    ultimaFrase = null
+                    val motivo = Oido.describir(error ?: 0)
+                    Registro.anotar(this, parte, "No se entendió la orden: $motivo ($ms ms)")
+                    respuesta = if (error == android.speech.SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "No te entendí." else "No pude escucharte: $motivo."
+                }
+                avisarCambio()
+                thread(name = "jarvis-habla") {
+                    val inicio = System.currentTimeMillis()
+                    val voz = try { Habla.decir(this, respuesta) } catch (e: Exception) { "error: ${e.message}" }
+                    Registro.anotar(this, parte, "Respondió con voz $voz en ${System.currentTimeMillis() - inicio} ms")
+                    handler.post {
+                        atendiendo = false
+                        if (activo && !microfonoPausado) abrirMicrofono()
+                        avisarCambio()
+                    }
+                }
+            }
+        }, 150)
+    }
+
+    private fun pantalla(): String =
+        if (getSystemService(android.os.PowerManager::class.java).isInteractive) "encendida" else "apagada"
 
     private fun cerrarMicrofono() {
         leyendo = false
@@ -108,6 +184,7 @@ class JarvisService : Service() {
 
     private fun pausar() {
         if (!activo || microfonoPausado) return
+        oido?.cancelar(); atendiendo = false
         cerrarMicrofono()
         microfonoPausado = true
         Registro.anotar(this, parte, "Micrófono en pausa")
@@ -117,7 +194,7 @@ class JarvisService : Service() {
     private fun reanudar() {
         if (!activo || !microfonoPausado) return
         microfonoPausado = false
-        abrirMicrofono()
+        if (!atendiendo) abrirMicrofono()
         Registro.anotar(this, parte, "Micrófono reanudado")
         refrescarNotificacion(); avisarCambio()
     }
@@ -134,7 +211,8 @@ class JarvisService : Service() {
             bloquesEnLatido = bloques
             // Una hora de audio continuo son 45 000 bloques de 80 ms.
             Registro.anotar(this@JarvisService, parte,
-                "Sigue encendida. ${bateria()} | audio en la última hora: $nuevos bloques (esperado ~45000 si no hubo pausa)")
+                "Sigue encendida. ${bateria()} | audio en la última hora: $nuevos bloques (~45000 si no hubo pausas) | " +
+                    "detecciones en total: $detecciones")
             handler.postDelayed(this, LATIDO_MS)
         }
     }
@@ -169,7 +247,7 @@ class JarvisService : Service() {
                 .addAction(accion("Reanudar", ACCION_REANUDAR, 2))
         } else {
             b.setContentTitle("JARVIS escuchando")
-                .setContentText("El audio se analiza en el teléfono y no se guarda.")
+                .setContentText("Decí «Jarvis». El audio se analiza en el teléfono y no se guarda.")
                 .addAction(accion("Pausar micrófono", ACCION_PAUSAR, 1))
         }
         return b.addAction(accion("Apagar", ACCION_APAGAR, 3)).build()
@@ -185,9 +263,13 @@ class JarvisService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        oido?.cancelar(); oido = null
         cerrarMicrofono()
+        pitido?.release(); pitido = null
+        Habla.liberar()
         activo = false
         microfonoPausado = false
+        atendiendo = false
         avisarCambio()
         super.onDestroy()
     }
@@ -198,15 +280,23 @@ class JarvisService : Service() {
         const val ACCION_APAGAR = "com.jarvis.asistente.APAGAR"
         const val ACCION_PAUSAR = "com.jarvis.asistente.PAUSAR"
         const val ACCION_REANUDAR = "com.jarvis.asistente.REANUDAR"
+        const val EXTRA_ORIGEN = "origen"
         const val LATIDO_MS = 60 * 60_000L
 
         @Volatile var activo = false; private set
         @Volatile var microfonoPausado = false; private set
         @Volatile var bloques = 0L; private set
+        @Volatile var atendiendo = false; private set
+        @Volatile var detecciones = 0; private set
+        @Volatile var frasesEntendidas = 0; private set
+        @Volatile var fallos = 0; private set
+        /** Última orden entendida: solo en memoria, para mostrarla en pantalla. */
+        @Volatile var ultimaFrase: String? = null; private set
         /** La pantalla principal se suscribe para refrescar el estado. */
         var alCambiar: (() -> Unit)? = null
 
         fun encender(ctx: Context) = ctx.startForegroundService(Intent(ctx, JarvisService::class.java))
-        fun apagar(ctx: Context) = ctx.startService(Intent(ctx, JarvisService::class.java).setAction(ACCION_APAGAR))
+        fun apagar(ctx: Context, origen: String) = ctx.startService(
+            Intent(ctx, JarvisService::class.java).setAction(ACCION_APAGAR).putExtra(EXTRA_ORIGEN, origen))
     }
 }

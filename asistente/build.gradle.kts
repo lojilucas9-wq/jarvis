@@ -43,6 +43,14 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            // sherpa-onnx trae su propio ONNX Runtime (1.28.x); ambos son compatibles, se queda uno.
+            pickFirsts += "**/libonnxruntime.so"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -52,4 +60,8 @@ android {
 dependencies {
     // Para descomprimir la voz local (tar.bz2).
     implementation("org.apache.commons:commons-compress:1.28.0")
+    // Detector «Jarvis» (openWakeWord con ONNX Runtime).
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.28.0")
+    // Voz local Piper «Dave» con sherpa-onnx; el AAR lo descarga la compilación en CI.
+    implementation(files("libs/sherpa-onnx.aar"))
 }

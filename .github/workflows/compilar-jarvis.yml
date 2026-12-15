@@ -3,7 +3,7 @@ name: Compilar JARVIS
 on:
   push:
     branches: [main]
-    paths: ["asistente/**", ".github/workflows/compilar-jarvis.yml", "build.gradle.kts", "settings.gradle.kts"]
+    paths: ["asistente/**", "modelos/**", ".github/workflows/compilar-jarvis.yml", "build.gradle.kts", "settings.gradle.kts"]
   workflow_dispatch:
 
 permissions:
@@ -21,6 +21,19 @@ jobs:
           java-version: "17"
 
       - uses: gradle/actions/setup-gradle@v4
+
+      - name: Modelos del detector «Jarvis» y voz local
+        run: |
+          mkdir -p asistente/src/main/assets/oww asistente/libs
+          for f in melspectrogram.onnx embedding_model.onnx; do
+            curl -fsSL -o asistente/src/main/assets/oww/$f \
+              https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/$f
+          done
+          # Modelo propio entrenado con la voz del usuario (las grabaciones nunca están en el repositorio).
+          cp modelos/jarvis_es.onnx asistente/src/main/assets/oww/jarvis_es.onnx
+          curl -fsSL -o asistente/libs/sherpa-onnx.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-1.13.8.aar
+          ls -la asistente/src/main/assets/oww asistente/libs
 
       - name: Descifrar la firma estable
         env:

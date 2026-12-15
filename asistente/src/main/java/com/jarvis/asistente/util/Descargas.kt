@@ -7,8 +7,13 @@ import java.net.URL
 import java.util.zip.ZipInputStream
 
 object Descargas {
-    /** Descarga [url] a [destino], informando del progreso en MB. Sigue redirecciones. */
+    /**
+     * Descarga [url] a [destino], informando del progreso. Sigue redirecciones y, si queda un
+     * archivo «.part» de un intento anterior, retoma desde donde se cortó (cabecera Range).
+     */
     fun bajar(url: String, destino: File, progreso: (Long, Long) -> Unit) {
+        val tmp = File(destino.parentFile, destino.name + ".part")
+        val yaBajado = if (tmp.exists()) tmp.length() else 0L
         var actual = url
         var conn: HttpURLConnection
         var saltos = 0
@@ -17,6 +22,7 @@ object Descargas {
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 20000
             conn.readTimeout = 60000
+            if (yaBajado > 0) conn.setRequestProperty("Range", "bytes=$yaBajado-")
             val code = conn.responseCode
             if (code in 300..399 && saltos < 10) {
                 val loc = conn.getHeaderField("Location")
@@ -25,16 +31,25 @@ object Descargas {
                 saltos++
                 continue
             }
-            if (code != 200) throw RuntimeException("HTTP $code al descargar $actual")
+            if (code == 416 && yaBajado > 0) {
+                // El servidor dice que ya no queda nada por bajar: el «.part» está completo.
+                conn.disconnect()
+                if (destino.exists()) destino.delete()
+                if (!tmp.renameTo(destino)) throw RuntimeException("No se pudo guardar ${destino.name}")
+                return
+            }
+            if (code != 200 && code != 206) throw RuntimeException("HTTP $code al descargar")
             break
         }
-        val total = conn.contentLengthLong
-        val tmp = File(destino.parentFile, destino.name + ".part")
+        val retoma = conn.responseCode == 206
+        val inicio = if (retoma) yaBajado else 0L
+        val total = if (conn.contentLengthLong > 0) inicio + conn.contentLengthLong else -1L
         conn.inputStream.use { input ->
-            FileOutputStream(tmp).use { out ->
+            FileOutputStream(tmp, retoma).use { out ->
                 val buf = ByteArray(1 shl 16)
-                var leidos = 0L
-                var ultimo = 0L
+                var leidos = inicio
+                var ultimo = inicio
+                progreso(leidos, total)
                 while (true) {
                     val n = input.read(buf)
                     if (n < 0) break
@@ -45,6 +60,7 @@ object Descargas {
                     }
                 }
                 progreso(leidos, total)
+                if (total > 0 && leidos < total) throw java.io.IOException("Descarga incompleta ($leidos de $total)")
             }
         }
         if (destino.exists()) destino.delete()

@@ -13,6 +13,7 @@ import com.jarvis.asistente.modelos.Modelos
 import com.jarvis.asistente.servicio.JarvisService
 import com.jarvis.asistente.util.Pantalla
 import com.jarvis.asistente.util.Registro
+import com.jarvis.asistente.voz.Habla
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -25,6 +26,8 @@ class MainActivity : Activity() {
     private lateinit var estadoPermisos: TextView
     private val estadoModelo = HashMap<Modelos.Modelo, TextView>()
     private lateinit var registro: TextView
+    private lateinit var ultima: TextView
+    private lateinit var cuenta: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,7 +50,7 @@ class MainActivity : Activity() {
         p.texto("Escucha", tam = 18f, negrita = true)
         estadoEscucha = p.texto("")
         botonEscucha = p.boton("") {
-            if (JarvisService.activo) JarvisService.apagar(this)
+            if (JarvisService.activo) JarvisService.apagar(this, "desde la app")
             else if (!tienePermiso(Manifest.permission.RECORD_AUDIO)) pedirPermisos()
             else JarvisService.encender(this)
             ui.postDelayed({ refrescar() }, 400)
@@ -55,6 +58,17 @@ class MainActivity : Activity() {
         p.texto("También podés encenderla desde los ajustes rápidos: bajá la cortina dos veces, tocá el lápiz " +
             "y arrastrá el botón «JARVIS». Después de reiniciar el teléfono hay que encenderla de nuevo " +
             "(Android no deja abrir el micrófono solo al arrancar).", tam = 13f)
+
+        p.texto("Prueba de la etapa 2", tam = 18f, negrita = true)
+        p.texto("Con la escucha encendida, decí «Jarvis», esperá el pitido y decí una frase. JARVIS te repite " +
+            "lo que entendió. Después marcá si entendió bien. La frase solo se muestra acá: no se guarda.", tam = 13f)
+        cuenta = p.texto("")
+        ultima = p.texto("", negrita = true)
+        p.boton("✓ Entendió bien") { marcar(true) }
+        p.boton("✗ Entendió mal") { marcar(false) }
+        p.boton("Probar la voz") {
+            thread { val v = Habla.decir(this, "Hola, soy Jarvis. Así suena mi voz."); Registro.anotar(this, "Voz", "Prueba de voz con $v") }
+        }
 
         p.texto("Modelos", tam = 18f, negrita = true)
         p.texto("Se descargan una vez y solo con Wi-Fi.", tam = 13f)
@@ -107,7 +121,25 @@ class MainActivity : Activity() {
             estadoModelo[m]?.text = if (Modelos.instalado(this, m)) "Descargado (${Modelos.ocupaMb(this, m)} MB)."
                 else "No descargado. Espacio libre: ${Modelos.espacioLibreMb(this) / 1000} GB."
         }
+        val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
+        cuenta.text = "Detecciones de «Jarvis»: ${JarvisService.detecciones} · órdenes entendidas: " +
+            "${JarvisService.frasesEntendidas} · sin entender: ${JarvisService.fallos}\n" +
+            "Marcadas: ${prefs.getInt("bien", 0)} bien, ${prefs.getInt("mal", 0)} mal"
+        ultima.text = when {
+            JarvisService.atendiendo -> "Escuchando tu orden…"
+            JarvisService.ultimaFrase != null -> "Última orden: «${JarvisService.ultimaFrase}»"
+            else -> ""
+        }
         registro.text = Registro.leer(this).lines().takeLast(40).joinToString("\n")
+    }
+
+    private fun marcar(bien: Boolean) {
+        val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
+        val k = if (bien) "bien" else "mal"
+        val n = prefs.getInt(k, 0) + 1
+        prefs.edit().putInt(k, n).apply()
+        Registro.anotar(this, "Etapa 2", "Marcada como ${if (bien) "bien" else "mal"} entendida (total $k: $n)")
+        refrescar()
     }
 
     private fun descargar(m: Modelos.Modelo) {
@@ -118,7 +150,8 @@ class MainActivity : Activity() {
         Registro.anotar(this, "Modelos", "Descarga iniciada: ${m.name}")
         thread(name = "jarvis-descarga") {
             try {
-                Modelos.descargar(this, m) { s -> ui.post { tv.text = s } }
+                Modelos.descargar(this, m, progreso = { s -> ui.post { tv.text = s } },
+                    alReintentar = { n, motivo -> Registro.anotar(this, "Modelos", "Corte en ${m.name} (intento $n): $motivo; se retoma") })
                 Registro.anotar(this, "Modelos", "Descarga completa: ${m.name} (${Modelos.ocupaMb(this, m)} MB)")
             } catch (e: Exception) {
                 Registro.anotar(this, "Modelos", "ERROR en la descarga de ${m.name}: ${e.message}")

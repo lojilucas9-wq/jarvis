@@ -10,3 +10,5 @@ __pycache__/
 app/libs/
 *.p12
 asistente/build/
+asistente/src/main/assets/oww/
+asistente/libs/
