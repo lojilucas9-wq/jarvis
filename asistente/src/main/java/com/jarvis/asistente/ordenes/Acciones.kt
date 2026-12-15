@@ -14,7 +14,10 @@ import android.provider.AlarmClock
 import android.telecom.TelecomManager
 import android.telephony.PhoneNumberUtils
 import android.provider.Settings
+import com.jarvis.asistente.clima.Clima
 import com.jarvis.asistente.contactos.Contactos
+import com.jarvis.asistente.despertador.Despertador
+import com.jarvis.asistente.despertador.Recordatorios
 import com.jarvis.asistente.memoria.Memoria
 import com.jarvis.asistente.util.Registro
 import java.util.Calendar
@@ -133,7 +136,12 @@ object Acciones {
         is Orden.Volumen -> volumen(ctx, o)
         Orden.Despedida -> Frases.despedida()
         Orden.Cancelar -> Frases.cancelar()
-        is Orden.QuitarAlarma -> quitarAlarma(ctx, o.hora, o.minuto)
+        is Orden.QuitarAlarma -> quitarAlarma(ctx, o.hora, o.minuto, o.todas)
+        Orden.ListarAlarmas -> listarAlarmas(ctx)
+        Orden.Clima -> Clima.hoy(ctx) ?: if (Clima.lugar(ctx) == null) "Primero indíqueme su ciudad en los ajustes, señor." else "No pude consultar el clima, señor."
+        is Orden.Recordatorio -> recordatorio(ctx, o)
+        Orden.ListarRecordatorios -> listarRecordatorios(ctx)
+        Orden.QuitarRecordatorios -> Recordatorios.quitarTodos(ctx).let { if (it == 0) "No tenía recordatorios, señor." else "Listo, señor. Quité ${if (it == 1) "el recordatorio" else "los $it recordatorios"}." }
         is Orden.Temporizador -> temporizador(ctx, o.segundos)
         is Orden.Alarma -> alarma(ctx, o.hora, o.minuto)
         is Orden.AbrirApp -> abrir(ctx, o.nombre)
@@ -215,25 +223,60 @@ object Acciones {
         return "Temporizador de ${duracionHablada(segundos)}, señor."
     }
 
+    private fun sinExacta() = "Necesito el permiso de alarmas exactas, señor. Puede darlo en mis ajustes."
+
+    /** Alarma propia de JARVIS (etapa 6): suena con su tono o canción y luego JARVIS lo saluda. */
     private fun alarma(ctx: Context, h: Int, m: Int): String {
-        if (!puedeAbrir(ctx)) return SIN_PERMISO
-        ctx.startActivity(Intent(AlarmClock.ACTION_SET_ALARM)
-            .putExtra(AlarmClock.EXTRA_HOUR, h)
-            .putExtra(AlarmClock.EXTRA_MINUTES, m)
-            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-            .putExtra(AlarmClock.EXTRA_MESSAGE, "JARVIS")
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return "Alarma para ${horaHablada(h, m)}, señor."
+        if (!Despertador.puedeExacta(ctx)) return sinExacta()
+        val a = Despertador.programar(ctx, h, m)
+        return "Alarma ${cuandoHablado(a.cuando)}, señor."
     }
 
-    /**
-     * El reloj de Xiaomi no deja que otras apps quiten alarmas (ACTION_DISMISS_ALARM solo lo abre).
-     * Por ahora se abre la lista de alarmas y se avisa; en la etapa 6 JARVIS tendrá alarmas propias.
-     */
-    private fun quitarAlarma(ctx: Context, h: Int?, m: Int?): String {
-        if (!puedeAbrir(ctx)) return SIN_PERMISO
-        ctx.startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return "Le abrí el reloj, señor. Desactívela allí, por favor; el reloj no me permite quitarla yo."
+    private fun quitarAlarma(ctx: Context, h: Int?, m: Int?, todas: Boolean): String {
+        val n = Despertador.quitar(ctx, h, m, todas)
+        return when {
+            n == 0 && Despertador.lista(ctx).isEmpty() -> "No tengo alarmas suyas programadas, señor. Si la creó en la app Reloj, deberá quitarla allí."
+            n == 0 -> "No tengo ninguna alarma a esa hora, señor."
+            todas -> "Listo, señor. Quité ${if (n == 1) "la alarma" else "las $n alarmas"}."
+            h != null -> "Quité la alarma de ${horaHablada(h, m ?: 0)}, señor."
+            else -> "Quité la próxima alarma, señor."
+        }
+    }
+
+    private fun listarAlarmas(ctx: Context): String {
+        val l = Despertador.lista(ctx)
+        if (l.isEmpty()) return "No tiene alarmas mías programadas, señor."
+        val partes = l.take(5).map { (if (it.respaldo) "la de respaldo " else "") + cuandoHablado(it.cuando) }
+        return if (l.size == 1) "Tiene una alarma ${partes[0]}, señor." else "Tiene ${l.size} alarmas: ${partes.joinToString("; ")}."
+    }
+
+    private fun recordatorio(ctx: Context, o: Orden.Recordatorio): String {
+        if (!Despertador.puedeExacta(ctx)) return sinExacta()
+        Recordatorios.crear(ctx, o.cuando, o.texto)
+        val falta = o.cuando - System.currentTimeMillis()
+        return if (falta < 3 * 3600_000L) "Se lo recordaré en ${duracionHablada(((falta + 30_000) / 60_000 * 60).toInt().coerceAtLeast(60))}, señor."
+            else "Se lo recordaré ${cuandoHablado(o.cuando)}, señor."
+    }
+
+    private fun listarRecordatorios(ctx: Context): String {
+        val l = Recordatorios.lista(ctx)
+        if (l.isEmpty()) return "No tiene recordatorios pendientes, señor."
+        return (if (l.size == 1) "Tiene un recordatorio: " else "Tiene ${l.size} recordatorios: ") +
+            l.take(5).joinToString("; ") { "${cuandoHablado(it.cuando)}, ${it.texto}" } + "."
+    }
+
+    /** «para hoy a las 7 de la tarde», «para mañana a las 7 de la mañana», «para el jueves a las…». */
+    fun cuandoHablado(ms: Long): String {
+        val c = Calendar.getInstance().apply { timeInMillis = ms }
+        val hoy = Calendar.getInstance()
+        val dias = ((c.clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY, 12) }.timeInMillis -
+            (hoy.clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY, 12) }.timeInMillis + 43_200_000) / 86_400_000
+        val dia = when (dias) {
+            0L -> "para hoy"
+            1L -> "para mañana"
+            else -> "para el " + c.getDisplayName(Calendar.DAY_OF_WEEK, Calendar.LONG, Locale("es", "AR"))
+        }
+        return "$dia a ${horaHablada(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))}"
     }
 
     private fun abrir(ctx: Context, nombre: String): String {
@@ -254,7 +297,7 @@ object Acciones {
     }
 
     /** 7:30 → «las 7 y media de la mañana»; 13:00 → «la una de la tarde». */
-    private fun horaHablada(h: Int, m: Int): String {
+    fun horaHablada(h: Int, m: Int): String {
         val hh = if (h % 12 == 0) 12 else h % 12
         val momento = when (h) { in 0..5 -> "de la madrugada"; in 6..11 -> "de la mañana"; in 12..19 -> "de la tarde"; else -> "de la noche" }
         val mm = when (m) { 0 -> ""; 15 -> " y cuarto"; 30 -> " y media"; else -> " y $m" }

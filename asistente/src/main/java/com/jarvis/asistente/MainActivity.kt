@@ -51,6 +51,10 @@ class MainActivity : Activity() {
         p.texto("Versión ${BuildConfig.VERSION_NAME} · firma ${huellaFirma()}", tam = 13f)
         p.texto("Abriste JARVIS $aperturas ${if (aperturas == 1) "vez" else "veces"}. Instalado por primera vez como versión $primera.", tam = 13f)
 
+        p.boton("⚙ Ajustes: ciudad, sonido del despertador y permisos de alarma") {
+            startActivity(Intent(this, AjustesActivity::class.java))
+        }
+
         p.texto("Permisos", tam = 18f, negrita = true)
         estadoPermisos = p.texto("")
         p.boton("Dar permisos de micrófono y notificaciones") { pedirPermisos() }
@@ -85,15 +89,17 @@ class MainActivity : Activity() {
             "y arrastrá el botón «JARVIS». Después de reiniciar el teléfono hay que encenderla de nuevo " +
             "(Android no deja abrir el micrófono solo al arrancar).", tam = 13f)
 
-        p.texto("Prueba de la etapa 5", tam = 18f, negrita = true)
-        p.texto("Antes: dé los permisos de contactos y llamadas, y si quiere cargue un apodo. En cada caso JARVIS " +
-            "repite el nombre y espera su «sí» antes de llamar; los WhatsApp quedan escritos para que usted los revise y envíe. Pruebe también decir «no» y quedarse callado: no debe hacer nada.", tam = 13f)
-        p.texto(listOf("Llamá a <un contacto> → decí «no» (no debe llamar)", "Llamá a <un contacto> → quedate callado (no debe llamar)",
-            "Llamá a <un contacto> → decí «sí» (llama)", "Llamá a <un apodo, ej. mamá> → «sí»",
-            "Mandale un WhatsApp a <contacto> diciendo que llego tarde (queda escrito, sin enviar)",
-            "Escribile a <contacto> que ya salgo (queda escrito; usted decide si lo envía)", "Quiero hablar con <contacto> (lo entiende Gemma) → «no»",
-            "Llamá a <nombre que no existe> (debe decir que no lo encontró)", "Con el teléfono bloqueado: llamá a <contacto> (debe negarse)",
-            "¿Cuál es la capital de Australia? (ajuste de Gemma)")
+        p.texto("Prueba de la etapa 6", tam = 18f, negrita = true)
+        p.texto("Antes: en Ajustes elija su ciudad y el sonido, y dé los permisos de alarmas exactas y pantalla completa. " +
+            "Mantenga su alarma de Xiaomi de respaldo hasta que confiemos en esta.", tam = 13f)
+        p.texto(listOf("Ajustes → «Probar la alarma en 1 minuto», bloquee el teléfono y espere",
+            "Al sonar: Detener → Dave saluda → responda «buenos días, Jarvis» → le dice el clima",
+            "Después: «¿qué alarmas tengo?» (debe estar la de respaldo) → «quitá la alarma»",
+            "«Despertame a las 7» → «¿qué alarmas tengo?» → «quitá la alarma de las 7»",
+            "Posponer: otra alarma de prueba y tocar «Posponer 10 minutos»",
+            "«¿Cómo está el clima?»", "«Recordame en 2 minutos sacar la ropa» (espere el aviso)",
+            "«Recordame mañana a las 9 llamar al médico» → «¿qué recordatorios tengo?» → «borrá los recordatorios»",
+            "«Avisame en 1 minuto» (temporizador del Reloj)", "Una alarma real para mañana, con el teléfono bloqueado toda la noche")
             .mapIndexed { i, f -> "${i + 1}. $f" }.joinToString("\n"), tam = 14f)
         cuenta = p.texto("")
         ultima = p.texto("", negrita = true)
@@ -162,7 +168,7 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
         cuenta.text = "Detecciones de «Jarvis»: ${JarvisService.detecciones} · órdenes entendidas: " +
             "${JarvisService.frasesEntendidas} · sin entender: ${JarvisService.fallos}\n" +
-            "Etapa 5: ${prefs.getInt("bien5", 0)} bien, ${prefs.getInt("mal5", 0)} mal"
+            "Etapa 6: ${prefs.getInt("bien6", 0)} bien, ${prefs.getInt("mal6", 0)} mal"
         ultima.text = when {
             JarvisService.enConversacion -> "En conversación: hablale sin decir «Jarvis». Para terminar: «gracias» o «eso es todo»."
             JarvisService.atendiendo -> "Escuchando tu orden…"
@@ -174,10 +180,10 @@ class MainActivity : Activity() {
 
     private fun marcar(bien: Boolean) {
         val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
-        val k = if (bien) "bien5" else "mal5"
+        val k = if (bien) "bien6" else "mal6"
         val n = prefs.getInt(k, 0) + 1
         prefs.edit().putInt(k, n).apply()
-        Registro.anotar(this, "Etapa 5", "Orden «${JarvisService.ultimaAccion ?: "?"}» marcada como ${if (bien) "funcionó" else "NO funcionó"} (total $k: $n)")
+        Registro.anotar(this, "Etapa 6", "Orden «${JarvisService.ultimaAccion ?: "?"}» marcada como ${if (bien) "funcionó" else "NO funcionó"} (total $k: $n)")
         refrescar()
     }
 

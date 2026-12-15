@@ -24,6 +24,7 @@ import android.os.Looper
 import android.service.quicksettings.TileService
 import com.jarvis.asistente.MainActivity
 import com.jarvis.asistente.cerebro.Cerebro
+import com.jarvis.asistente.clima.Clima
 import com.jarvis.asistente.ordenes.Acciones
 import com.jarvis.asistente.ordenes.Frases
 import com.jarvis.asistente.ordenes.Interprete
@@ -60,8 +61,14 @@ class JarvisService : Service() {
             ACCION_APAGAR -> { apagar(intent.getStringExtra(EXTRA_ORIGEN) ?: "desde la notificación"); return START_NOT_STICKY }
             ACCION_PAUSAR -> { pausar(); return START_NOT_STICKY }
             ACCION_REANUDAR -> { reanudar(); return START_NOT_STICKY }
+            ACCION_RECORDAR -> { if (activo) recordar(intent.getStringExtra(EXTRA_TEXTO) ?: ""); return START_NOT_STICKY }
         }
-        if (activo) return START_NOT_STICKY
+        val despertarAhora = intent?.action == ACCION_DESPERTAR
+        val esRespaldo = intent?.getBooleanExtra(EXTRA_RESPALDO, false) ?: false
+        if (activo) {
+            if (despertarAhora) rutinaDespertar(esRespaldo)
+            return START_NOT_STICKY
+        }
 
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             Registro.anotar(this, parte, "ERROR: falta el permiso de micrófono; no se enciende")
@@ -88,6 +95,7 @@ class JarvisService : Service() {
         handler.removeCallbacks(revisarCerebro)
         handler.postDelayed(revisarCerebro, 60_000)
         avisarCambio()
+        if (despertarAhora) handler.postDelayed({ rutinaDespertar(esRespaldo) }, 300)
         return START_NOT_STICKY
     }
 
@@ -287,6 +295,59 @@ class JarvisService : Service() {
         }
     }
 
+    /**
+     * Rutina al detener la alarma: Dave saluda con la hora, escucha la respuesta del señor
+     * («buenos días, Jarvis», «ya estoy despierto»), le contesta, dice el clima y queda en
+     * conversación. La alarma de respaldo (10 min) ya la dejó la alarma al detenerse.
+     */
+    private fun rutinaDespertar(respaldo: Boolean) {
+        if (!activo) return
+        if (atendiendo) { Registro.anotar(this, parte, "Rutina de despertar omitida: JARVIS ya estaba atendiendo"); return }
+        cerrarMicrofono()
+        atendiendo = true
+        avisarCambio()
+        Registro.anotar(this, parte, "Rutina de despertar${if (respaldo) " (respaldo)" else ""}")
+        Cerebro.nuevaCharla()
+        thread(name = "jarvis-despertar") {
+            val c = java.util.Calendar.getInstance()
+            val hora = Acciones.horaHablada(c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE))
+            val saludo = if (respaldo) "Señor, es su alarma de respaldo. Son ${hora}."
+                else "${Frases.saludoDelMomento()} Son ${hora}."
+            try { Habla.decir(this, saludo) } catch (_: Exception) {}
+            ultimaCharla = System.currentTimeMillis()
+            handler.post {
+                val o = oido
+                if (o == null || !activo || !atendiendo) return@post
+                o.escuchar { texto, _, _ ->
+                    if (!activo || !atendiendo) return@escuchar
+                    thread(name = "jarvis-despertar-2") {
+                        Frases.respuestaDespertar(texto)?.let { try { Habla.decir(this, it) } catch (_: Exception) {} }
+                        if (!respaldo) {
+                            val clima = try { Clima.hoy(this) } catch (e: Exception) {
+                                Registro.anotar(this, parte, "Clima no disponible: ${e.javaClass.simpleName}"); null
+                            }
+                            if (clima != null) try { Habla.decir(this, clima) } catch (_: Exception) {}
+                            else if (Clima.lugar(this) == null) Registro.anotar(this, parte, "Clima omitido: falta la ciudad en los ajustes")
+                        }
+                        handler.post { if (activo && atendiendo) escucharOrden(true) }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Un recordatorio llegó a su hora: si JARVIS está libre, lo dice en voz alta. */
+    private fun recordar(texto: String) {
+        if (texto.isBlank()) return
+        if (atendiendo) { handler.postDelayed({ recordar(texto) }, 20_000); return }
+        cerrarMicrofono()
+        atendiendo = true
+        thread(name = "jarvis-recordar") {
+            try { Habla.decir(this, "Señor, le recuerdo: $texto") } catch (_: Exception) {}
+            handler.post { terminarConversacion(null) }
+        }
+    }
+
     /** Dice [frase] y, si [seguir], vuelve a escuchar en modo conversación. */
     private fun hablarYSeguir(frase: String, seguir: Boolean) {
         thread(name = "jarvis-habla") {
@@ -452,6 +513,20 @@ class JarvisService : Service() {
         var alCambiar: (() -> Unit)? = null
 
         fun encender(ctx: Context) = ctx.startForegroundService(Intent(ctx, JarvisService::class.java))
+        const val ACCION_DESPERTAR = "com.jarvis.asistente.DESPERTAR"
+        const val ACCION_RECORDAR = "com.jarvis.asistente.RECORDAR"
+        const val EXTRA_RESPALDO = "respaldo"
+        const val EXTRA_TEXTO = "texto"
+
+        /** Desde la pantalla de alarma (visible): enciende la escucha si hace falta y corre la rutina. */
+        fun despertar(ctx: Context, respaldo: Boolean) = try {
+            ctx.startForegroundService(Intent(ctx, JarvisService::class.java).setAction(ACCION_DESPERTAR).putExtra(EXTRA_RESPALDO, respaldo))
+        } catch (e: Exception) { Registro.anotar(ctx, "Despertador", "No se pudo arrancar a JARVIS: ${e.javaClass.simpleName}"); null }
+
+        fun decirRecordatorio(ctx: Context, texto: String) = try {
+            ctx.startService(Intent(ctx, JarvisService::class.java).setAction(ACCION_RECORDAR).putExtra(EXTRA_TEXTO, texto))
+        } catch (_: Exception) { null }
+
         fun apagar(ctx: Context, origen: String) = ctx.startService(
             Intent(ctx, JarvisService::class.java).setAction(ACCION_APAGAR).putExtra(EXTRA_ORIGEN, origen))
     }

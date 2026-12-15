@@ -153,9 +153,9 @@ Lo que sabes del señor (te lo pidió recordar):
 $datos
 
 Acciones que puedes hacer en el teléfono (NINGUNA otra):
-hora, fecha, bateria, linterna_encender, linterna_apagar, volumen_subir, volumen_bajar, volumen_nivel (campo "nivel" 0 a 100), temporizador (campo "segundos"), alarma (campos "hora" 0 a 23 y "minuto"), abrir_app (campo "app"), llamar (campo "contacto": el nombre o apodo tal como lo dijo el señor), whatsapp (campos "contacto" y "mensaje"; prepara el mensaje, no lo envía), despedida (cuando el señor se despide o no necesita nada más).
+hora, fecha, bateria, linterna_encender, linterna_apagar, volumen_subir, volumen_bajar, volumen_nivel (campo "nivel" 0 a 100), temporizador (campo "segundos"), alarma (campos "hora" 0 a 23 y "minuto"), abrir_app (campo "app"), llamar (campo "contacto": el nombre o apodo tal como lo dijo el señor), whatsapp (campos "contacto" y "mensaje"; prepara el mensaje, no lo envía), clima (el tiempo de hoy en su ciudad), alarmas_lista (qué alarmas tiene), recordatorio (campos "texto" y, o bien "minutos" desde ahora, o bien "hora" 0 a 23, "minuto" y "manana" true/false), despedida (cuando el señor se despide o no necesita nada más).
 Llamar y WhatsApp siempre se confirman con el señor antes de hacerse; tú solo los propones.
-No puedes enviar SMS, buscar en internet, ver el clima ni nada fuera de esa lista: si te lo piden, dilo con amabilidad y sin inventar. Nunca digas que hiciste algo que no está en la lista.
+No puedes enviar SMS, buscar en internet ni nada fuera de esa lista: si te lo piden, dilo con amabilidad y sin inventar. Nunca digas que hiciste algo que no está en la lista.
 Las preguntas de cultura general (geografía, historia, ciencia, idiomas, cuentas) contéstalas directamente con lo que sabes. Solo di que no lo sabes cuando se trate de noticias o datos actuales (no tienes internet) o de algo personal del señor que no esté en tu memoria.
 
 Responde SIEMPRE con un único objeto JSON en una sola línea y nada más:
@@ -168,6 +168,8 @@ Señor: está muy oscuro acá → {"accion":"linterna_encender"}
 Señor: no escucho nada, más fuerte → {"accion":"volumen_subir"}
 Señor: despertame mañana a las seis y media → {"accion":"alarma","hora":6,"minuto":30}
 Señor: poné la música de Spotify → {"accion":"abrir_app","app":"Spotify"}
+Señor: ¿llevo paraguas? → {"accion":"clima"}
+Señor: no me dejes olvidar el cumpleaños de Ana mañana a las diez → {"accion":"recordatorio","texto":"El cumpleaños de Ana","hora":10,"minuto":0,"manana":true}
 Señor: bueno, me voy a dormir → {"accion":"despedida"}
 Señor: ¿cuál es la capital de Japón? → {"accion":"ninguna","respuesta":"Tokio, señor."}
 Señor: ¿cómo estás? → {"accion":"ninguna","respuesta":"Impecable, señor, como siempre. ¿En qué puedo servirle?"}
@@ -206,6 +208,23 @@ Señor: mandá un SMS a Pedro → {"accion":"ninguna","respuesta":"Me temo que l
             "whatsapp" -> j.optString("contacto").trim().takeIf { it.isNotEmpty() }?.let {
                 Orden.WhatsApp(it, j.optString("mensaje").trim().takeIf { m -> m.isNotEmpty() })
             } ?: Orden.Desconocida
+            "clima" -> Orden.Clima
+            "alarmas_lista" -> Orden.ListarAlarmas
+            "recordatorio" -> {
+                val texto = j.optString("texto").trim()
+                val min = entero("minutos")
+                val h = entero("hora"); val mi = entero("minuto") ?: 0
+                val cuando: Long? = when {
+                    min != null && min in 1..(7 * 24 * 60) -> System.currentTimeMillis() + min * 60_000L
+                    h != null && h in 0..23 && mi in 0..59 -> java.util.Calendar.getInstance().apply {
+                        set(java.util.Calendar.HOUR_OF_DAY, h); set(java.util.Calendar.MINUTE, mi)
+                        set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+                        if (j.optBoolean("manana") || timeInMillis <= System.currentTimeMillis()) add(java.util.Calendar.DAY_OF_YEAR, 1)
+                    }.timeInMillis
+                    else -> null
+                }
+                if (texto.isEmpty() || cuando == null) Orden.Desconocida else Orden.Recordatorio(cuando, texto.replaceFirstChar { it.uppercase() })
+            }
             "despedida" -> Orden.Despedida
             "ninguna", "" -> limpiar(j.optString("respuesta")).takeIf { it.length >= 2 }?.let { Orden.Charla(it.take(400)) } ?: Orden.Desconocida
             // Una acción que no está en la lista: se descarta (aunque traiga una respuesta).

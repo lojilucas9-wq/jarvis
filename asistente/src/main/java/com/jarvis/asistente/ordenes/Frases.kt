@@ -36,6 +36,21 @@ object Frases {
 
     fun whatsappListo() = una(listOf("Todo listo, señor.", "Ya está, señor. Revíselo y envíelo cuando quiera.", "Listo para enviar, señor."))
 
+    /** Lo que contesta JARVIS a lo primero que dice el señor al despertar; null si no dijo nada. */
+    fun respuestaDespertar(dicho: String?): String? {
+        if (dicho.isNullOrBlank()) return null
+        val t = Interprete.normalizar(dicho)
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        return when {
+            "buenas tardes" in t && h < 12 -> una(listOf("Buenas tardes, señor, aunque técnicamente aún es de mañana.", "Buenas tardes para usted también, señor. Ya era hora."))
+            "buenas noches" in t && h in 5..19 -> "Buenas noches, señor... aunque el sol diría otra cosa."
+            "buenos dias" in t || "buen dia" in t || "buenas" in t -> una(listOf("Buenos días tenga usted, señor.", "Muy buenos días, señor. Confío en que haya descansado.", "Buenos días, señor. Un placer tenerlo de vuelta."))
+            "despierto" in t || "levantado" in t || "arriba" in t -> una(listOf("Me alegra oírlo, señor.", "Excelente noticia, señor.", "Celebro oírlo, señor. El día lo espera."))
+            "cinco minutos" in t || "un rato mas" in t || "dejame dormir" in t -> "Me temo que el deber llama, señor. Igual le dejé una alarma de respaldo."
+            else -> una(listOf("Muy bien, señor.", "Entendido, señor."))
+        }
+    }
+
     fun noEntendi() = una(listOf("Disculpe, señor, no le entendí.", "¿Perdón, señor?", "¿Podría repetirlo, señor?"))
 
     /** Saludo cuando hace rato que no se habla con JARVIS (más de 2 horas). */

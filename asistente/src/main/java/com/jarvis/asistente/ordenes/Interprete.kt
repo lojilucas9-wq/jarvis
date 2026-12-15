@@ -18,9 +18,16 @@ sealed class Orden(val riesgo: Riesgo, val tipo: String) {
     /** «Nada», «olvidalo»: también cierra la conversación. */
     object Cancelar : Orden(Riesgo.BAJO, "cancelar")
     class Temporizador(val segundos: Int) : Orden(Riesgo.MEDIO, "temporizador")
-    class Alarma(val hora: Int, val minuto: Int) : Orden(Riesgo.MEDIO, "alarma")
+    /** Alarma propia de JARVIS (etapa 6). Crearla es inofensivo, incluso con el teléfono bloqueado. */
+    class Alarma(val hora: Int, val minuto: Int) : Orden(Riesgo.BAJO, "alarma")
+    object ListarAlarmas : Orden(Riesgo.BAJO, "listar alarmas")
+    object Clima : Orden(Riesgo.BAJO, "clima")
+    /** [cuando]: momento exacto (ms). El texto queda solo en el teléfono. */
+    class Recordatorio(val cuando: Long, val texto: String) : Orden(Riesgo.BAJO, "recordatorio")
+    object ListarRecordatorios : Orden(Riesgo.MEDIO, "listar recordatorios")
+    object QuitarRecordatorios : Orden(Riesgo.MEDIO, "quitar recordatorios")
     /** Desactivar una alarma: a una hora concreta o, si no se dice, la próxima. */
-    class QuitarAlarma(val hora: Int?, val minuto: Int?) : Orden(Riesgo.MEDIO, "desactivar alarma")
+    class QuitarAlarma(val hora: Int?, val minuto: Int?, val todas: Boolean = false) : Orden(Riesgo.MEDIO, "desactivar alarma")
     class AbrirApp(val nombre: String) : Orden(Riesgo.MEDIO, "abrir app")
     /** Memoria local (etapa 4). Recordar es inofensivo; leer o borrar la memoria exige desbloquear. */
     class Recordar(val dato: String) : Orden(Riesgo.BAJO, "recordar")
@@ -69,6 +76,14 @@ object Interprete {
         // Llamadas y WhatsApp (antes que memoria y despedida: el mensaje puede decir «gracias»).
         contactos(texto, t)?.let { return it }
 
+        // Recordatorios («recordame en 20 minutos sacar la ropa»), antes que memoria y temporizador.
+        recordatorio(texto, t)?.let { return it }
+        if (tiene("que recordatorios", "mis recordatorios", "recordatorios tengo", "tengo recordatorios", "tengo algun recordatorio")) return Orden.ListarRecordatorios
+        if (tiene("recordatorio", "recordatorios") && tiene("borra", "borrar", "quita", "quitar", "cancela", "cancelar", "elimina", "eliminar", "saca"))
+            return Orden.QuitarRecordatorios
+        if (tiene("clima", "que tiempo hace", "como esta el tiempo", "el pronostico", "pronostico", "temperatura", "va a llover",
+                "llueve", "hace frio", "hace calor", "como esta el dia")) return Orden.Clima
+
         // Memoria: se mira primero, porque lo que hay que recordar puede contener cualquier palabra.
         memoria(texto, t)?.let { return it }
 
@@ -98,8 +113,10 @@ object Interprete {
         if (tiene("alarma", "alarmas", "despertador") && tiene("desactiva", "desactivar", "desactivame", "cancela",
                 "cancelar", "cancelame", "borra", "borrar", "elimina", "eliminar", "quita", "quitar", "saca", "apaga", "apagar")) {
             val h = horaDe(t)
-            return Orden.QuitarAlarma(h?.first, h?.second)
+            return Orden.QuitarAlarma(h?.first, h?.second, todas = tiene("todas", "todos"))
         }
+        if (tiene("que alarmas", "tengo alarmas", "tengo alguna alarma", "mis alarmas", "alarmas puestas", "alarmas tengo",
+                "a que hora suena", "a que hora es la alarma", "a que hora es mi alarma")) return Orden.ListarAlarmas
         if (tiene("alarma", "despertame", "despiertame", "despierteme", "despertador")) {
             horaDe(t)?.let { (h, m) -> return Orden.Alarma(h, m) }
         }
@@ -134,6 +151,50 @@ object Interprete {
         return null
     }
 
+    /**
+     * «recordame en 20 minutos sacar la ropa», «recordame mañana a las 9 llamar al médico»,
+     * «avisame a las 18 que compre pan». Sin texto («avisame en 5 minutos») es un temporizador.
+     */
+    private fun recordatorio(original: String, t: String): Orden? {
+        val o = original.trim().replace(Regex("^[¿¡]+"), "").trimEnd('.', '!', '?')
+        val m = Regex("^(?:jarvis,?\\s+)?(?:record[aá]me(?:lo)?|ac[uo]?[eé]?rd[aá]me|av[ií]s[aá]me|recu[eé]rdame)\\s+(.+)$", RegexOption.IGNORE_CASE).find(o)
+            ?: return null
+        val resto = m.groupValues[1]
+        val tr = normalizar(resto)
+        val manana = Regex("\\bmanana\\b").findAll(tr).any { r -> !tr.substring(0, r.range.first).endsWith("de la ") }
+        val ahora = System.currentTimeMillis()
+        val cuando: Long? = duracion(tr)?.let { ahora + it * 1000L } ?: horaDe(tr)?.let { (h0, mi) ->
+            var h = h0
+            val c = java.util.Calendar.getInstance()
+            val ahoraH = c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE)
+            val especifico = Regex("\\bde la (manana|tarde|noche|madrugada)\\b|\\bpm\\b|\\bam\\b").containsMatchIn(tr)
+            // «a las 6» dicho a las 11 de la mañana: seguramente son las 18.
+            if (!manana && !especifico && h in 1..11 && h * 60 + mi <= ahoraH && (h + 12) * 60 + mi > ahoraH) h += 12
+            c.set(java.util.Calendar.HOUR_OF_DAY, h); c.set(java.util.Calendar.MINUTE, mi)
+            c.set(java.util.Calendar.SECOND, 0); c.set(java.util.Calendar.MILLISECOND, 0)
+            if (manana) c.add(java.util.Calendar.DAY_OF_YEAR, 1)
+            else if (c.timeInMillis <= ahora) c.add(java.util.Calendar.DAY_OF_YEAR, 1)
+            c.timeInMillis
+        }
+        val pal = "[a-záéíóúñ]+"
+        var txt = resto
+            .replace(Regex("(?:dentro de|en)\\s+(?:media hora|(?:\\d+|$pal)(?:\\s+y\\s+(?:medio|media|cinco))?\\s+(?:horas?|minutos?|min|segundos?|seg)(?:\\s+y\\s+(?:medio|media|(?:\\d+|$pal)\\s+(?:minutos?|segundos?)))?)", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("(?:(?:hoy|ma[nñ]ana)\\s+)?(?:a|para)\\s+las?\\s+(?:\\d{1,2}(?::\\d{2})?|$pal)(?:\\s+y\\s+(?:media|cuarto|\\d{1,2}|$pal))?(?:\\s+de\\s+la\\s+(?:ma[nñ]ana|tarde|noche|madrugada))?", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("\\b(?:hoy|ma[nñ]ana)\\b", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("\\s+"), " ").trim().trim(',', '.', ' ')
+        while (true) {
+            val nuevo = txt.replace(Regex("^(?:que|de|a|lo de|el|por favor)\\s+", RegexOption.IGNORE_CASE), "").trim()
+            if (nuevo == txt) break
+            txt = nuevo
+        }
+        if (cuando == null) return if (txt.isNotEmpty()) Orden.Charla("¿Para cuándo se lo recuerdo, señor? Dígamelo todo junto; por ejemplo: recordame en veinte minutos sacar la ropa.") else null
+        if (txt.isEmpty() || normalizar(txt) in setOf("algo", "esto", "eso")) {
+            val seg = ((cuando - ahora) / 1000).toInt()
+            return if (duracion(tr) != null && seg in 1..86_400) Orden.Temporizador(seg) else Orden.Recordatorio(cuando, "Su recordatorio")
+        }
+        return Orden.Recordatorio(cuando, txt.replaceFirstChar { it.uppercase() })
+    }
+
     /** «recordá que…», «¿qué recordás de mí?», «olvidá que…», «olvidá todo». */
     private fun memoria(original: String, t: String): Orden? {
         val o = original.trim().replace(Regex("^[¿¡]+"), "")
@@ -166,6 +227,7 @@ object Interprete {
             }
         }
         if (Regex("\\b(minuto|minutos) y medio\\b").containsMatchIn(t)) total += 30
+        if (Regex("\\b(hora|horas) y media\\b").containsMatchIn(t)) total += 1800
         return if (hubo && total in 1..(24 * 3600)) total else null
     }
 
