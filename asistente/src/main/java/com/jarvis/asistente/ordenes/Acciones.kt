@@ -138,6 +138,7 @@ object Acciones {
         is Orden.Linterna -> linterna(ctx, o.encender)
         is Orden.Volumen -> volumen(ctx, o)
         Orden.Despedida -> Frases.despedida()
+        Orden.Apagar -> Frases.apagar()
         Orden.Cancelar -> Frases.cancelar()
         is Orden.QuitarAlarma -> quitarAlarma(ctx, o.hora, o.minuto, o.todas)
         Orden.ListarAlarmas -> listarAlarmas(ctx)

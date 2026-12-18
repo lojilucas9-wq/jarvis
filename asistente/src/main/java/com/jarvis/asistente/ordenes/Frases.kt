@@ -37,6 +37,9 @@ object Frases {
     fun anotado() = una(ANOTADO)
 
     val ANOTADOLISTA = listOf("Anotado, señor.", "A la lista, señor.", "Agregado, señor.")
+    val APAGAR = listOf("Hasta luego, señor. Me apago.", "Me retiro, señor. Enciéndame cuando me necesite.", "Como ordene, señor. Fuera de servicio.")
+    fun apagar() = una(APAGAR)
+
     fun anotadoLista() = una(ANOTADOLISTA)
 
     val BUENASNOCHES = listOf("Que descanse, señor.", "Buenas noches, señor. Que duerma bien.", "Descanse, señor. Yo me quedo de guardia.")
@@ -77,7 +80,7 @@ object Frases {
     }
 
     /** Frases fijas: con la voz de Gemini se generan una sola vez y quedan guardadas en el teléfono. */
-    val FIJAS: List<String> get() = (DESPEDIDA + CANCELAR + NOSE + ANOTADO + ANOTADOLISTA + BUENASNOCHES + BUENOSDIAS + UNMOMENTO + WHATSAPPLISTO + NOENTENDI +
+    val FIJAS: List<String> get() = (DESPEDIDA + APAGAR + CANCELAR + NOSE + ANOTADO + ANOTADOLISTA + BUENASNOCHES + BUENOSDIAS + UNMOMENTO + WHATSAPPLISTO + NOENTENDI +
         listOf("Aquí estoy, señor.", "Lo dejo, señor.", "Señor, desbloquee el teléfono para eso, por favor.", "Lo siento, señor, no pude hacerlo.")).distinct()
 
     val SALUDOS_DEL_MOMENTO = listOf("Buenos días, señor.", "Buenas tardes, señor.", "Buenas noches, señor.")

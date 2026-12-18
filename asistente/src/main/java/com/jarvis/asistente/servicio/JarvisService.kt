@@ -250,6 +250,10 @@ class JarvisService : Service() {
                 val retira = orden is Orden.MusicaTecla || orden is Orden.MusicaBuscar || orden is Orden.Tele || orden is Orden.AbrirApp
                 handler.post {
                     when {
+                        orden is Orden.Apagar -> thread(name = "jarvis-apagar") {
+                            try { Habla.decir(this, dicho) } catch (_: Exception) {}
+                            handler.post { apagar("por voz") }
+                        }
                         cierra -> { Registro.anotar(this, parte, "Fin de la conversación (${orden.tipo})"); terminarConversacion(dicho.ifEmpty { null }) }
                         dicho.isEmpty() && retira -> { Registro.anotar(this, parte, "Hecho en silencio; fin de la conversación"); terminarConversacion(null) }
                         dicho.isEmpty() -> { Registro.anotar(this, parte, "Hecho en silencio"); escucharOrden(true) }

@@ -15,6 +15,8 @@ sealed class Orden(val riesgo: Riesgo, val tipo: String) {
     class Volumen(val delta: Int = 0, val nivel: Int? = null) : Orden(Riesgo.BAJO, "volumen")
     /** Cierra la conversación: «gracias», «eso es todo», «gracias amigo»… */
     object Despedida : Orden(Riesgo.BAJO, "despedida")
+    /** «Jarvis, apagate»: se despide y apaga la escucha del todo (se reenciende desde la app o los ajustes rápidos). */
+    object Apagar : Orden(Riesgo.BAJO, "apagar escucha")
     /** «Nada», «olvidalo»: también cierra la conversación. */
     object Cancelar : Orden(Riesgo.BAJO, "cancelar")
     class Temporizador(val segundos: Int) : Orden(Riesgo.MEDIO, "temporizador")
@@ -140,6 +142,8 @@ object Interprete {
         // Televisor (antes que el volumen del teléfono: «subí el volumen de la tele»).
         tele(t)?.let { return it }
 
+        if (Regex("^(?:(?:gracias|listo|bueno)(?: jarvis)? )?(?:jarvis )?(?:gracias jarvis|muchas gracias jarvis|gracias jarvis apagate|apagate|apaguese|apagarte|desconectate|desconectese|anda a dormir|deja de escuchar|apaga la escucha|apagar la escucha|fuera de servicio)(?: jarvis)?$").containsMatchIn(t))
+            return Orden.Apagar
         if (tiene("gracias", "eso es todo", "es todo", "nada mas", "chau", "chao", "hasta luego", "terminamos",
                 "eso seria todo", "listo jarvis", "adios")) return Orden.Despedida
         if (t in setOf("nada", "cancelar", "cancela", "olvidalo", "dejalo", "nada nada", "no nada", "no", "ninguna")) return Orden.Cancelar
