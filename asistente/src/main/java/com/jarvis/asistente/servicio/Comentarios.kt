@@ -116,7 +116,7 @@ class Comentarios(private val ctx: Context, private val handler: Handler, privat
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) return false
         val am = ctx.getSystemService(AudioManager::class.java)
-        if (am.isMusicActive || am.mode != AudioManager.MODE_NORMAL) return false
+        if (am.isMusicActive || (am.mode != AudioManager.MODE_NORMAL && !com.jarvis.asistente.voz.Auricular.abierto)) return false
         if (p.getInt("com_dia", 0) != hoy()) p.edit().putInt("com_dia", hoy()).putInt("com_n", 0).apply()
         return p.getInt("com_n", 0) < MAX_DIA
     }

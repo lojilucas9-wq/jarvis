@@ -27,15 +27,20 @@ object Auricular {
 
     private fun am(ctx: Context) = ctx.getSystemService(AudioManager::class.java)
 
+    /** Tipos de auricular Bluetooth con micrófono: clásico (SCO) y LE Audio (auriculares nuevos). */
+    private val TIPOS = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET)
+    private fun esAuricular(d: AudioDeviceInfo?) = d != null && d.type in TIPOS
+
     /** El auricular Bluetooth con micrófono, si hay uno conectado. */
     fun dispositivo(ctx: Context): AudioDeviceInfo? =
-        am(ctx).availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+        am(ctx).availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
+            ?: am(ctx).availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
 
     fun conectado(ctx: Context) = dispositivo(ctx) != null
 
     /** Micrófono del auricular (para el detector de «Jarvis» en modo SIEMPRE). */
     fun entrada(ctx: Context): AudioDeviceInfo? =
-        am(ctx).getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+        am(ctx).getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { esAuricular(it) }
 
     /** ¿Hay que usar el auricular ahora? [enConversacion]: JARVIS está atendiendo una orden. */
     fun corresponde(ctx: Context, enConversacion: Boolean): Boolean = when (modo(ctx)) {
@@ -46,18 +51,21 @@ object Auricular {
 
     /** Abre el canal del auricular (micrófono + voz). Espera hasta 2 s a que se conecte. Llamar fuera del hilo principal. */
     fun abrir(ctx: Context): Boolean {
-        if (abierto && am(ctx).communicationDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return true
-        val d = dispositivo(ctx) ?: return false
+        if (abierto && esAuricular(am(ctx).communicationDevice)) return true
+        val d = dispositivo(ctx) ?: run { Registro.anotar(ctx, PARTE, "No hay auricular con micrófono disponible"); return false }
+        // Muchos teléfonos (Xiaomi incluido) solo abren el micrófono del auricular en «modo llamada».
+        try { am(ctx).mode = AudioManager.MODE_IN_COMMUNICATION } catch (_: Exception) {}
         val ok = try { am(ctx).setCommunicationDevice(d) } catch (e: Exception) {
             Registro.anotar(ctx, PARTE, "ERROR al abrir: ${e.javaClass.simpleName}: ${e.message}"); false
         }
-        if (!ok) { Registro.anotar(ctx, PARTE, "El sistema no dejó usar el auricular"); return false }
+        if (!ok) { try { am(ctx).mode = AudioManager.MODE_NORMAL } catch (_: Exception) {}; Registro.anotar(ctx, PARTE, "El sistema no dejó usar el auricular"); return false }
         val limite = System.currentTimeMillis() + 2000
-        while (System.currentTimeMillis() < limite && am(ctx).communicationDevice?.type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO) Thread.sleep(50)
+        while (System.currentTimeMillis() < limite && !esAuricular(am(ctx).communicationDevice)) Thread.sleep(50)
+        val conectado = esAuricular(am(ctx).communicationDevice)
         // El canal tarda un poco más en tener sonido aunque ya figure conectado.
         Thread.sleep(300)
         abierto = true
-        Registro.anotar(ctx, PARTE, "Canal del auricular abierto")
+        Registro.anotar(ctx, PARTE, "Canal del auricular abierto (${if (d.type == AudioDeviceInfo.TYPE_BLE_HEADSET) "LE Audio" else "SCO"}${if (conectado) "" else ", el sistema aún no lo confirmó"})")
         return true
     }
 
@@ -65,6 +73,7 @@ object Auricular {
         if (!abierto) return
         abierto = false
         try { am(ctx).clearCommunicationDevice() } catch (_: Exception) {}
+        try { am(ctx).mode = AudioManager.MODE_NORMAL } catch (_: Exception) {}
         Registro.anotar(ctx, PARTE, "Canal del auricular cerrado")
     }
 
@@ -72,10 +81,10 @@ object Auricular {
     fun vigilar(ctx: Context, handler: Handler, alCambiar: (conectado: Boolean) -> Unit): AudioDeviceCallback {
         val cb = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
-                if (added.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }) alCambiar(true)
+                if (added.any { esAuricular(it) }) alCambiar(true)
             }
             override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
-                if (removed.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }) { abierto = false; alCambiar(false) }
+                if (removed.any { esAuricular(it) }) { abierto = false; alCambiar(false) }
             }
         }
         am(ctx).registerAudioDeviceCallback(cb, handler)
