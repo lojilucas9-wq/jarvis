@@ -124,7 +124,14 @@ class JarvisService : Service() {
             // Modo «siempre por el auricular»: «Jarvis» se escucha con el micrófono del auricular Bluetooth.
             if (com.jarvis.asistente.voz.Auricular.corresponde(this, enConversacion = false) && com.jarvis.asistente.voz.Auricular.abrir(this)) {
                 com.jarvis.asistente.voz.Auricular.entrada(this)?.let { rec.setPreferredDevice(it) }
-            } else if (!atendiendo) com.jarvis.asistente.voz.Auricular.soltar(this)
+            } else {
+                if (!atendiendo) com.jarvis.asistente.voz.Auricular.soltar(this)
+                // Con un auricular conectado, Android a veces da el micrófono del auricular (mudo sin modo llamada):
+                // se pide expresamente el del teléfono.
+                getSystemService(AudioManager::class.java).getDevices(AudioManager.GET_DEVICES_INPUTS)
+                    .firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC }?.let { rec.setPreferredDevice(it) }
+            }
+            val diagnosticar = com.jarvis.asistente.voz.Auricular.conectado(this)
             Registro.anotar(this, parte, "Cargando el detector…")
             val detector = try { Detector(this).also { Registro.anotar(this, parte, "Detector listo") } } catch (e: Throwable) {
                 Registro.anotar(this, parte, "ERROR al cargar el detector: ${e.javaClass.simpleName}: ${e.message}")
@@ -142,6 +149,8 @@ class JarvisService : Service() {
             var detectado = false
             try {
                 rec.startRecording()
+                var diagBloques = if (diagnosticar) 50 else 0 // ~4 s
+                var diagPico = 0
                 while (leyendo) {
                     var leidos = 0
                     while (leidos < buf.size && leyendo) {
@@ -151,6 +160,20 @@ class JarvisService : Service() {
                     }
                     if (leidos < buf.size) continue
                     bloques++
+                    if (diagBloques > 0) {
+                        for (v in buf) { val a = kotlin.math.abs(v.toInt()); if (a > diagPico) diagPico = a }
+                        if (--diagBloques == 0) {
+                            val tipo = when (rec.routedDevice?.type) {
+                                android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC -> "del teléfono"
+                                android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "del auricular (SCO)"
+                                android.media.AudioDeviceInfo.TYPE_BLE_HEADSET -> "del auricular (LE Audio)"
+                                null -> "desconocido"
+                                else -> "tipo ${rec.routedDevice?.type}"
+                            }
+                            val db = if (diagPico > 0) (20 * kotlin.math.log10(diagPico / 32768.0)).toInt() else -99
+                            Registro.anotar(this, parte, "Micrófono en uso: $tipo · volumen máximo en 4 s: $db dBFS${if (diagPico == 0) " (¡silencio total!)" else ""}")
+                        }
+                    }
                     val puntaje = detector?.procesar(buf) ?: 0f
                     val ahora = System.currentTimeMillis()
                     if (puntaje >= Detector.UMBRAL && ahora - ultimaDeteccion > 2000) {
