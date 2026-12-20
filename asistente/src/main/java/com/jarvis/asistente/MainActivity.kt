@@ -205,6 +205,9 @@ class MainActivity : Activity() {
             Permiso("Contactos y llamadas", "Para llamar y preparar WhatsApp",
                 tienePermiso(Manifest.permission.READ_CONTACTS) && tienePermiso(Manifest.permission.CALL_PHONE)) {
                 requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE), 2) },
+            Permiso("Cámara y fotos", "Para sacar fotos por voz y mandar la última captura",
+                tienePermiso(Manifest.permission.CAMERA) && tienePermiso(Manifest.permission.READ_MEDIA_IMAGES)) {
+                requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.READ_MEDIA_IMAGES), 3) },
             Permiso("Alarmas exactas", "Sin esto, la alarma puede sonar tarde",
                 getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) {
                 startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))) },

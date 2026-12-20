@@ -109,6 +109,25 @@ class PaginaAjustes(private val a: MainActivity) {
             pz.filaLista("Clave de Gemini", if (hayClave) "Guardada y cifrada en el teléfono" else "Falta: es gratis en aistudio.google.com",
                 pz.flecha(), ultimo = true, colorSub = if (hayClave) Tema.TEXTO_2 else Tema.CORAL) { dialogoClave() })
 
+        val modoAur = com.jarvis.asistente.voz.Auricular.modo(a)
+        val hayAur = com.jarvis.asistente.voz.Auricular.conectado(a)
+        pz.grupo(col, "Auriculares Bluetooth",
+            pz.filaLista("Escuchar y hablar por el auricular", modoAur.titulo + if (hayAur) " · auricular conectado" else " · ninguno conectado", pz.flecha()) {
+                val modos = com.jarvis.asistente.voz.Auricular.Modo.entries
+                a.dialogo().setTitle("Auriculares Bluetooth")
+                    .setSingleChoiceItems(modos.map { it.titulo }.toTypedArray(), modos.indexOf(modoAur)) { d, i ->
+                        com.jarvis.asistente.voz.Auricular.setModo(a, modos[i]); d.dismiss(); a.refrescar()
+                        a.aviso("Se aplica la próxima vez que JARVIS abra el micrófono.")
+                    }.setNegativeButton("Cancelar", null).show()
+            },
+            pz.filaLista("Cómo funciona", "«Solo al hablar»: «Jarvis» lo oye el teléfono y la charla sigue por el auricular. «Siempre»: también «Jarvis» por el auricular, pero la música suena como una llamada mientras esté conectado.",
+                null, ultimo = true))
+
+        pz.grupo(col, "Personalidad",
+            pz.filaLista("Comentarios propios", "Madrugada, batería, cargador, buenos días con el clima y 2 h de pantalla · hasta ${com.jarvis.asistente.servicio.Comentarios.MAX_DIA} por día; nunca con no molestar",
+                pz.Interruptor(com.jarvis.asistente.servicio.Comentarios.activos(a), "Comentarios propios") { si ->
+                    com.jarvis.asistente.servicio.Comentarios.setActivos(a, si); a.refrescar() }, ultimo = true))
+
         val lugar = Clima.lugar(a)
         pz.grupo(col, "Clima",
             pz.filaLista("Ciudad", lugar?.let { "${it.nombre}, ${it.detalle}" } ?: "Sin elegir", pz.flecha(),

@@ -35,6 +35,12 @@ sealed class Orden(val riesgo: Riesgo, val tipo: String) {
     /** Memoria local (etapa 4). Recordar es inofensivo; leer o borrar la memoria exige desbloquear. */
     class Recordar(val dato: String) : Orden(Riesgo.BAJO, "recordar")
     object QueRecuerdas : Orden(Riesgo.MEDIO, "leer memoria")
+    /** Pregunta sobre algo que el señor contó («¿dónde dejé las llaves?»): se busca en la memoria. */
+    class Consultar(val pregunta: String) : Orden(Riesgo.MEDIO, "consultar memoria")
+    /** «Sacá una foto» / «una selfie»: cuenta 3-2-1 y la guarda en el álbum JARVIS. */
+    class Foto(val selfie: Boolean) : Orden(Riesgo.MEDIO, "foto")
+    /** «Mandale la última captura a Juan»: deja la imagen lista en el chat de WhatsApp; el señor toca Enviar. */
+    class EnviarImagen(val nombre: String, val captura: Boolean) : Orden(Riesgo.ALTO, "enviar imagen")
     /** que == null: olvidar todo. */
     class Olvidar(val que: String?) : Orden(Riesgo.MEDIO, "olvidar")
     /** Riesgo alto (etapa 5): JARVIS repite a quién y espera el «sí» antes de hacerlo. */
@@ -114,6 +120,9 @@ object Interprete {
         val t = normalizar(texto)
         fun tiene(vararg p: String) = p.any { Regex("\\b$it\\b").containsMatchIn(t) }
 
+        // Imágenes: «mandale la última captura a Juan» (antes que WhatsApp), «sacá una foto».
+        imagenes(t)?.let { return it }
+
         // Llamadas y WhatsApp (antes que memoria y despedida: el mensaje puede decir «gracias»).
         contactos(texto, t)?.let { return it }
 
@@ -138,6 +147,9 @@ object Interprete {
         if (tiene("donde estas", "donde esta el telefono", "donde esta el celular", "donde esta mi telefono", "donde esta mi celular",
                 "busca el telefono", "busca el celular", "no encuentro el telefono", "no encuentro el celular", "hace ruido", "suena fuerte"))
             return Orden.Buscame
+        // Preguntas sobre lo que el señor contó: «¿dónde dejé las llaves?», «¿cómo se llama mi vecino?».
+        if (Regex("^(?:jarvis )?(?:te acordas |sabes |recordas )?(?:donde (?:deje|puse|guarde|estacione|quedo|quedaron|esta|estan)|como se llama|como se llaman|cuando (?:es|cae) el cumple|cual es (?:el|la|mi)|que te dije (?:de|sobre)|que sabes (?:de|sobre)|que te conte (?:de|sobre))\\b").containsMatchIn(t)
+            && !tiene("donde estas", "donde estamos")) return Orden.Consultar(texto)
 
         // Televisor (antes que el volumen del teléfono: «subí el volumen de la tele»).
         tele(t)?.let { return it }
@@ -188,6 +200,24 @@ object Interprete {
             .find(t)?.let { return Orden.AbrirApp(it.groupValues[1].trim()) }
 
         return Orden.Desconocida
+    }
+
+    /** «mandale la última captura a Juan», «pasale la foto a mamá», «sacá una foto», «sacate una selfie». */
+    private fun imagenes(t: String): Orden? {
+        Regex("^(?:jarvis )?(?:manda|mandale|mandasela|mandaselo|envia|enviale|enviasela|pasale|pasasela|pasa|comparti|compartile|compartisela)" +
+            " (?:la |esa |esta )?(?:ultima |ultimas )?(captura(?: de pantalla)?|pantallazo|screenshot|foto|selfie|imagen|fotito)(?: que (?:saque|tome|hice|acabo de (?:sacar|tomar|hacer)))?" +
+            " (?:a|para|al) (.+?)(?: (?:por|en) (?:whatsapp|wasap|guasap|wpp))?$").find(t)?.let { m ->
+            val tipo = m.groupValues[1]
+            val nombre = m.groupValues[2].trim()
+            if (nombre.isNotEmpty()) return Orden.EnviarImagen(nombre, tipo.startsWith("captura") || tipo == "pantallazo" || tipo == "screenshot")
+        }
+        if (Regex("\\b(?:toma|tomame|saca|sacame|hace|haceme) (?:una )?captura\\b").containsMatchIn(t))
+            return Orden.Charla("Haga la captura con los botones, señor, y después dígame: mandale la última captura a quien usted quiera.")
+        val selfie = Regex("\\b(selfie|selfi|autofoto|camara (?:de adelante|frontal|delantera))\\b").containsMatchIn(t)
+        if (Regex("^(?:jarvis )?(?:saca|sacame|sacanos|sacate|toma|tomame|tomanos|hace|haceme|hacete) (?:una |un )?(?:foto|fotito|fotografia|selfie|selfi|autofoto)\\b").containsMatchIn(t)
+            || t.removePrefix("jarvis ") in setOf("una foto", "foto", "una selfie", "selfie"))
+            return Orden.Foto(selfie)
+        return null
     }
 
     /** «poné el canal 13», «subí el volumen de la tele», «cambiá de canal», «apagá la tele». */
@@ -329,6 +359,11 @@ object Interprete {
     private fun memoria(original: String, t: String): Orden? {
         val o = original.trim().replace(Regex("^[¿¡]+"), "")
         Regex("^(?:jarvis,? )?(?:record[aá]|recuerd[ae]|acord[aá]te|acu[eé]rdate|anot[aá]|anote|guard[aá]|guarde|memoriz[aá])(?: que| de que)? (.+)$",
+            RegexOption.IGNORE_CASE).find(o)?.let { m ->
+            val dato = m.groupValues[1].trim()
+            if (normalizar(dato).split(" ").size >= 2) return Orden.Recordar(dato)
+        }
+        Regex("^(?:jarvis,? )?(?:ten[eé] en cuenta|tenga en cuenta|ten en cuenta|te cuento|le cuento|para que sepas|para que sepa|sab[eé]s qu[eé]|quiero que sepas|no te olvides|no se olvide) (?:de )?que (.+)$",
             RegexOption.IGNORE_CASE).find(o)?.let { m ->
             val dato = m.groupValues[1].trim()
             if (normalizar(dato).split(" ").size >= 2) return Orden.Recordar(dato)

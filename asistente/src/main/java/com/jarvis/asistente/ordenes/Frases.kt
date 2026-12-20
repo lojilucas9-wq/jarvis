@@ -10,7 +10,7 @@ import java.util.Calendar
 object Frases {
     private var ultima = ""
 
-    private fun una(lista: List<String>): String {
+    fun una(lista: List<String>): String {
         val opciones = lista.filter { it != ultima }.ifEmpty { lista }
         return opciones.random().also { ultima = it }
     }
@@ -79,9 +79,30 @@ object Frases {
         else -> "Buenas noches, señor."
     }
 
+    val ACTUALIZADO = listOf("Entendido, señor. Actualizo el dato.", "Tomo nota del cambio, señor.", "Corregido, señor.")
+    fun actualizado() = una(ACTUALIZADO)
+
+    // Comentarios propios (personalidad): JARVIS habla solo en algunos momentos del día.
+    val TARDE = listOf("Señor, ya pasó la una de la mañana. Me permito sugerirle que descanse.",
+        "Es muy tarde, señor. El teléfono seguirá aquí mañana.",
+        "Señor, con todo respeto: a estas horas lo sensato sería dormir.")
+    val BATERIA_BAJA = listOf("Señor, la batería está por debajo del quince por ciento. Quizá convenga enchufarme.",
+        "Me quedo sin energía, señor: menos del quince por ciento.",
+        "Señor, si no es molestia, necesito el cargador pronto.")
+    val CARGANDO = listOf("Gracias, señor. Se agradece el alimento.", "Ah, energía. Muy amable, señor.",
+        "Cargando, señor. Vuelvo a estar en forma enseguida.")
+    val PANTALLA_LARGA = listOf("Señor, lleva dos horas seguidas con la pantalla. ¿Un descanso para la vista?",
+        "Dos horas de pantalla, señor. Sus ojos le agradecerían una pausa.",
+        "Señor, me permito recordarle que hace dos horas que no suelta el teléfono.")
+    val PRIMER_DESBLOQUEO = listOf("Buenos días, señor. Que tenga una excelente jornada.", "Buenos días, señor. A sus órdenes para lo que necesite hoy.",
+        "Buenos días, señor. Me alegra verlo.")
+
     /** Frases fijas: con la voz de Gemini se generan una sola vez y quedan guardadas en el teléfono. */
     val FIJAS: List<String> get() = (DESPEDIDA + APAGAR + CANCELAR + NOSE + ANOTADO + ANOTADOLISTA + BUENASNOCHES + BUENOSDIAS + UNMOMENTO + WHATSAPPLISTO + NOENTENDI +
-        listOf("Aquí estoy, señor.", "Lo dejo, señor.", "Señor, desbloquee el teléfono para eso, por favor.", "Lo siento, señor, no pude hacerlo.")).distinct()
+        ACTUALIZADO + TARDE + BATERIA_BAJA + CARGANDO + PANTALLA_LARGA + PRIMER_DESBLOQUEO +
+        listOf("Aquí estoy, señor.", "Lo dejo, señor.", "Señor, desbloquee el teléfono para eso, por favor.", "Lo siento, señor, no pude hacerlo.",
+            "No tengo nada anotado sobre eso, señor.", "No encuentro ninguna captura de pantalla, señor.", "No encuentro ninguna foto, señor.",
+            "Auriculares conectados, señor. Lo escucho por aquí.")).distinct()
 
     val SALUDOS_DEL_MOMENTO = listOf("Buenos días, señor.", "Buenas tardes, señor.", "Buenas noches, señor.")
 }

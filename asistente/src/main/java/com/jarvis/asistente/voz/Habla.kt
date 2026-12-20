@@ -128,8 +128,7 @@ object Habla {
 
     private fun reproducirPcm(pcm: ShortArray, frecuencia: Int) {
         val t = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioAttributes(atributos())
             .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .setSampleRate(frecuencia).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
             .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(maxOf(pcm.size * 2, 4)).build()
@@ -140,6 +139,11 @@ object Habla {
             t.stop()
         } finally { t.release() }
     }
+
+    /** Con el auricular Bluetooth abierto, la voz va por el canal de llamada (si no, no se oiría en el auricular). */
+    private fun atributos(): AudioAttributes = AudioAttributes.Builder()
+        .setUsage(if (Auricular.abierto) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANT)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
     private fun decirSistema(ctx: Context, texto: String) {
         val listo = CountDownLatch(1)
@@ -156,6 +160,7 @@ object Habla {
             override fun onDone(utteranceId: String?) = listo.countDown()
             @Deprecated("Deprecated in Java") override fun onError(utteranceId: String?) = listo.countDown()
         })
+        tts.setAudioAttributes(atributos())
         tts.speak(texto, TextToSpeech.QUEUE_FLUSH, null, "jarvis")
         listo.await(20, TimeUnit.SECONDS)
     }

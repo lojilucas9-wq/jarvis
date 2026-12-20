@@ -80,7 +80,9 @@ object Acciones {
         }
         if (!Contactos.hayPermiso(ctx)) return Preparacion.Respuesta(
             "Necesito permiso para ver sus contactos, señor. Puede darlo desde mi aplicación.")
-        val nombreDicho = when (o) { is Orden.Llamar -> o.nombre; is Orden.WhatsApp -> o.nombre; else -> "" }
+        val nombreDicho = when (o) { is Orden.Llamar -> o.nombre; is Orden.WhatsApp -> o.nombre; is Orden.EnviarImagen -> o.nombre; else -> "" }
+        if (o is Orden.EnviarImagen && ctx.checkSelfPermission(android.Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED)
+            return Preparacion.Respuesta("Necesito permiso para ver sus fotos, señor. Puede darlo desde mi aplicación.")
         val c = try { Contactos.buscar(ctx, nombreDicho) } catch (e: Exception) {
             Registro.anotar(ctx, PARTE, "${o.tipo}: ERROR al buscar el contacto: ${e.javaClass.simpleName}"); null
         } ?: run {
@@ -115,8 +117,42 @@ object Acciones {
                     Registro.anotar(ctx, PARTE, "whatsapp: mensaje preparado; falta que el señor lo revise y toque Enviar")
                 }
             }
+            is Orden.EnviarImagen -> {
+                if (!puedeAbrir(ctx)) return Preparacion.Respuesta(SIN_PERMISO)
+                val instalado = try { ctx.packageManager.getPackageInfo("com.whatsapp", 0); true } catch (_: Exception) { false }
+                if (!instalado) return Preparacion.Respuesta("No encuentro WhatsApp en el teléfono, señor.")
+                val img = com.jarvis.asistente.imagenes.Imagenes.ultima(ctx, o.captura) ?: run {
+                    Registro.anotar(ctx, PARTE, "enviar imagen: no hay ${if (o.captura) "capturas" else "fotos"}")
+                    return Preparacion.Respuesta(if (o.captura) "No encuentro ninguna captura de pantalla, señor." else "No encuentro ninguna foto, señor.")
+                }
+                val numero = c.whatsapp ?: c.telefono?.let { numeroInternacional(it) }
+                    ?: return Preparacion.Respuesta("${c.nombre} no tiene teléfono guardado, señor.")
+                val vieja = System.currentTimeMillis() - img.fecha > 24 * 3600_000L
+                Registro.anotar(ctx, PARTE, "enviar imagen: contacto e imagen encontrados${if (vieja) " (de hace más de un día)" else ""}, preparando")
+                val antes = if (vieja) "Todo listo, señor. Ojo: esa ${if (o.captura) "captura" else "foto"} es de ${Memoria.cuando(img.fecha)}." else Frases.whatsappListo()
+                Preparacion.Pregunta(null, antes) {
+                    val i = Intent(Intent.ACTION_SEND).setType(img.tipo).setPackage("com.whatsapp")
+                        .putExtra(Intent.EXTRA_STREAM, img.uri)
+                        .putExtra("jid", "$numero@s.whatsapp.net")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    i.clipData = android.content.ClipData.newRawUri("", img.uri)
+                    ctx.startActivity(i)
+                    Registro.anotar(ctx, PARTE, "enviar imagen: lista en WhatsApp; falta que el señor toque Enviar")
+                }
+            }
             else -> Preparacion.Respuesta(Frases.noSe())
         }
+    }
+
+    /** Abre la cámara de JARVIS: cuenta 3-2-1, saca la foto y la guarda en el álbum JARVIS. */
+    private fun foto(ctx: Context, selfie: Boolean): String {
+        if (ctx.checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
+            return "Necesito permiso para usar la cámara, señor. Puede darlo desde mi aplicación."
+        if (!puedeAbrir(ctx)) return SIN_PERMISO
+        ctx.startActivity(Intent(ctx, com.jarvis.asistente.imagenes.FotoActivity::class.java)
+            .putExtra(com.jarvis.asistente.imagenes.FotoActivity.EXTRA_SELFIE, selfie)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return ""
     }
 
     /** Número de la agenda a formato internacional sin «+», para wa.me. Argentina por defecto. */
@@ -149,10 +185,12 @@ object Acciones {
         is Orden.Temporizador -> temporizador(ctx, o.segundos)
         is Orden.Alarma -> alarma(ctx, o.hora, o.minuto)
         is Orden.AbrirApp -> abrir(ctx, o.nombre)
-        is Orden.Recordar -> {
-            Memoria.recordar(ctx, o.dato)
-            Frases.anotado()
-        }
+        is Orden.Recordar -> if (Memoria.recordar(ctx, o.dato)) Frases.actualizado() else Frases.anotado()
+        is Orden.Consultar -> Memoria.responder(ctx, o.pregunta)?.let { d ->
+            val cuando = Memoria.cuando(d.fecha)
+            (if (cuando.isEmpty()) "Me dijo: " else "Me lo dijo $cuando: ") + d.texto.trimEnd('.') + ", señor."
+        } ?: "No tengo nada anotado sobre eso, señor."
+        is Orden.Foto -> foto(ctx, o.selfie)
         Orden.QueRecuerdas -> {
             val d = Memoria.datos(ctx)
             if (d.isEmpty()) "Todavía no me pidió recordar nada, señor."
@@ -186,7 +224,7 @@ object Acciones {
         Orden.ListaVaciar -> Lista.vaciar(ctx).let { if (it == 0) "La lista ya estaba vacía, señor." else "Lista vaciada, señor." }
         Orden.Buscame -> { buscame(ctx); "Aquí estoy, señor." }
         is Orden.Charla -> o.respuesta
-        is Orden.Llamar, is Orden.WhatsApp -> "Eso necesita su confirmación, señor."
+        is Orden.Llamar, is Orden.WhatsApp, is Orden.EnviarImagen -> "Eso necesita su confirmación, señor."
         Orden.Desconocida -> Frases.noSe()
     }
 

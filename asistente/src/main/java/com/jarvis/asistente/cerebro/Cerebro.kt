@@ -113,7 +113,7 @@ object Cerebro {
             val t0 = System.currentTimeMillis()
             try {
                 val sinMemoria = bloqueado || !Gemini.compartirMemoria(ctx)
-                val crudo = Gemini.pensar(ctx, instrucciones(ctx, bloqueado, sinMemoria), texto)
+                val crudo = Gemini.pensar(ctx, instrucciones(ctx, bloqueado, sinMemoria), conMemoria(ctx, texto, sinMemoria))
                 val orden = traducir(crudo)
                 Registro.anotar(ctx, PARTE, "Gemini (${Gemini.ultimoModelo}) pensó en ${System.currentTimeMillis() - t0} ms → ${orden.tipo}")
                 if (orden !is Orden.Desconocida) return orden
@@ -139,7 +139,7 @@ object Cerebro {
             }
             val t0 = System.currentTimeMillis()
             val crudo = try {
-                c.sendMessage(texto).toString().trim()
+                c.sendMessage(conMemoria(ctx, texto, bloqueado)).toString().trim()
             } catch (ex: Throwable) {
                 listo = true; vigia.interrupt()
                 cerrarConv()
@@ -159,17 +159,19 @@ object Cerebro {
         val ahora = SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy, HH:mm", Locale("es", "AR")).format(Date())
         val datos = if (bloqueado) "(el teléfono está bloqueado: no hables de datos personales del señor)"
             else if (sinMemoria) "(no disponible en este modo)"
-            else Memoria.datos(ctx).ifEmpty { listOf("(todavía nada)") }.joinToString("\n") { "- $it" }
+            else Memoria.entradas(ctx).takeLast(30).ifEmpty { null }?.joinToString("\n") { d -> "- " + fechaCorta(d.fecha) + d.texto }
+                ?: "(todavía nada)"
         return """
 Eres JARVIS, el mayordomo digital del señor, dentro de su teléfono Android. Hablas español con trato de usted y lo llamas «señor». Tu carácter: mayordomo británico, educado, sereno, leal, con un humor seco y sutil. Tus respuestas se leen en voz alta: una o dos frases cortas, sin listas, sin emojis, sin símbolos.
 
 Ahora es $ahora.
 
-Lo que sabes del señor (te lo pidió recordar):
+Lo que sabes del señor (te lo contó; lo más nuevo al final):
 $datos
+Si el señor pregunta por algo que te contó («¿dónde dejé las llaves?»), contéstale con esos datos y con los que vengan junto a su mensaje; si dos datos hablan de lo mismo, vale el más nuevo. Si no tienes el dato, dilo sin inventar.
 
 Acciones que puedes hacer en el teléfono (NINGUNA otra):
-hora, fecha, bateria, linterna_encender, linterna_apagar, volumen_subir, volumen_bajar, volumen_nivel (campo "nivel" 0 a 100), temporizador (campo "segundos"), alarma (campos "hora" 0 a 23 y "minuto"), abrir_app (campo "app"), llamar (campo "contacto": el nombre o apodo tal como lo dijo el señor), whatsapp (campos "contacto" y "mensaje"; prepara el mensaje, no lo envía), clima (el tiempo en su ciudad; campo "dia": 0 hoy, 1 mañana, 2 pasado mañana… hasta 15; campo "dias": 1, o hasta 7 para un pronóstico de varios días seguidos), alarmas_lista (qué alarmas tiene), musica_siguiente, musica_anterior, musica_pausa, musica_seguir, musica_buscar (campos "busqueda": canción, artista o lista; y "app": "spotify", "youtube" o vacío), tele (televisor por infrarrojo; campo "tecla": encender, vol_mas, vol_menos, silencio, canal_mas, canal_menos o fuente; o campo "canal" con el número), modo_noche (el señor se va a dormir), lista_agregar (lista de compras; campo "cosas": lista de textos), lista_leer, buscar_telefono (el señor no encuentra el teléfono), recordatorio (campos "texto" y, o bien "minutos" desde ahora, o bien "hora" 0 a 23, "minuto" y "manana" true/false), despedida (cuando el señor se despide o no necesita nada más).
+hora, fecha, bateria, linterna_encender, linterna_apagar, volumen_subir, volumen_bajar, volumen_nivel (campo "nivel" 0 a 100), temporizador (campo "segundos"), alarma (campos "hora" 0 a 23 y "minuto"), abrir_app (campo "app"), llamar (campo "contacto": el nombre o apodo tal como lo dijo el señor), whatsapp (campos "contacto" y "mensaje"; prepara el mensaje, no lo envía), clima (el tiempo en su ciudad; campo "dia": 0 hoy, 1 mañana, 2 pasado mañana… hasta 15; campo "dias": 1, o hasta 7 para un pronóstico de varios días seguidos), alarmas_lista (qué alarmas tiene), musica_siguiente, musica_anterior, musica_pausa, musica_seguir, musica_buscar (campos "busqueda": canción, artista o lista; y "app": "spotify", "youtube" o vacío), tele (televisor por infrarrojo; campo "tecla": encender, vol_mas, vol_menos, silencio, canal_mas, canal_menos o fuente; o campo "canal" con el número), modo_noche (el señor se va a dormir), lista_agregar (lista de compras; campo "cosas": lista de textos), lista_leer, buscar_telefono (el señor no encuentra el teléfono), foto (saca una foto con cuenta regresiva; campo "selfie" true/false), enviar_imagen (deja lista en WhatsApp la última captura de pantalla o foto; campos "contacto" y "tipo": "captura" o "foto"), recordatorio (campos "texto" y, o bien "minutos" desde ahora, o bien "hora" 0 a 23, "minuto" y "manana" true/false), despedida (cuando el señor se despide o no necesita nada más).
 Llamar y WhatsApp siempre se confirman con el señor antes de hacerse; tú solo los propones.
 No puedes enviar SMS, buscar en internet ni nada fuera de esa lista: si te lo piden, dilo con amabilidad y sin inventar. Nunca digas que hiciste algo que no está en la lista.
 Las preguntas de cultura general (geografía, historia, ciencia, idiomas, cuentas) contéstalas directamente con lo que sabes. Solo di que no lo sabes cuando se trate de noticias o datos actuales (no tienes internet) o de algo personal del señor que no esté en tu memoria.
@@ -191,12 +193,25 @@ Señor: nos quedamos sin azúcar → {"accion":"lista_agregar","cosas":["Azúcar
 Señor: ¿llevo paraguas? → {"accion":"clima"}
 Señor: no me dejes olvidar el cumpleaños de Ana mañana a las diez → {"accion":"recordatorio","texto":"El cumpleaños de Ana","hora":10,"minuto":0,"manana":true}
 Señor: bueno, me voy a la cama → {"accion":"modo_noche"}
+Señor: sacame una selfie → {"accion":"foto","selfie":true}
+Señor: pasale a Juan la captura que acabo de hacer → {"accion":"enviar_imagen","contacto":"Juan","tipo":"captura"}
 Señor: ¿cuál es la capital de Japón? → {"accion":"ninguna","respuesta":"Tokio, señor."}
 Señor: ¿cómo estás? → {"accion":"ninguna","respuesta":"Impecable, señor, como siempre. ¿En qué puedo servirle?"}
 Señor: quiero hablar con mi hermano → {"accion":"llamar","contacto":"hermano"}
 Señor: avisale a Juan por WhatsApp que llego tarde → {"accion":"whatsapp","contacto":"Juan","mensaje":"Llego tarde"}
 Señor: mandá un SMS a Pedro → {"accion":"ninguna","respuesta":"Me temo que los SMS no los tengo permitidos, señor; puedo prepararle un WhatsApp."}
 """.trim()
+    }
+
+    /** «(12/12) » delante de cada dato, para que el modelo sepa cuál es más nuevo. */
+    private fun fechaCorta(f: Long): String = if (f <= 0) "" else "(" + SimpleDateFormat("d/M", Locale("es", "AR")).format(Date(f)) + ") "
+
+    /** Agrega al mensaje los datos de la memoria que tienen que ver con lo que pregunta (no con el teléfono bloqueado). */
+    private fun conMemoria(ctx: Context, texto: String, sin: Boolean): String {
+        if (sin) return texto
+        val r = Memoria.relevantes(ctx, texto, 8)
+        if (r.isEmpty()) return texto
+        return "[Datos guardados que pueden servir: " + r.joinToString("; ") { fechaCorta(it.fecha) + it.texto } + "]\n" + texto
     }
 
     /** Convierte la respuesta de Gemma en una orden de la lista; si no se puede, Desconocida. */
@@ -230,6 +245,10 @@ Señor: mandá un SMS a Pedro → {"accion":"ninguna","respuesta":"Me temo que l
             } ?: Orden.Desconocida
             "clima" -> Orden.Clima((entero("dia") ?: 0).coerceIn(0, 15), (entero("dias") ?: 1).coerceIn(1, 7))
             "alarmas_lista" -> Orden.ListarAlarmas
+            "foto" -> Orden.Foto(j.optBoolean("selfie", false))
+            "enviar_imagen" -> j.optString("contacto").trim().takeIf { it.isNotEmpty() }?.let {
+                Orden.EnviarImagen(it, !j.optString("tipo").trim().lowercase().startsWith("foto"))
+            } ?: Orden.Desconocida
             "recordatorio" -> {
                 val texto = j.optString("texto").trim()
                 val min = entero("minutos")

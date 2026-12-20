@@ -54,6 +54,8 @@ class JarvisService : Service() {
     private var ultimaDeteccion = 0L
     @Volatile private var saludosPedidos = false
     private var ultimaCharla = 0L
+    private var comentarios: Comentarios? = null
+    private var vigiaAuricular: android.media.AudioDeviceCallback? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -96,6 +98,8 @@ class JarvisService : Service() {
         handler.postDelayed(latido, LATIDO_MS)
         handler.removeCallbacks(revisarCerebro)
         handler.postDelayed(revisarCerebro, 60_000)
+        vigiaAuricular = com.jarvis.asistente.voz.Auricular.vigilar(this, handler) { conectado -> alCambiarAuricular(conectado) }
+        comentarios = Comentarios(this, handler, { activo && !atendiendo && !microfonoPausado }) { comentar(it) }.also { it.iniciar() }
         avisarCambio()
         if (despertarAhora) handler.postDelayed({ rutinaDespertar(esRespaldo) }, 300)
         return START_NOT_STICKY
@@ -117,6 +121,10 @@ class JarvisService : Service() {
         }
         leyendo = true
         hilo = thread(name = "jarvis-microfono") {
+            // Modo «siempre por el auricular»: «Jarvis» se escucha con el micrófono del auricular Bluetooth.
+            if (com.jarvis.asistente.voz.Auricular.corresponde(this, enConversacion = false) && com.jarvis.asistente.voz.Auricular.abrir(this)) {
+                com.jarvis.asistente.voz.Auricular.entrada(this)?.let { rec.setPreferredDevice(it) }
+            } else if (!atendiendo) com.jarvis.asistente.voz.Auricular.soltar(this)
             Registro.anotar(this, parte, "Cargando el detector…")
             val detector = try { Detector(this).also { Registro.anotar(this, parte, "Detector listo") } } catch (e: Throwable) {
                 Registro.anotar(this, parte, "ERROR al cargar el detector: ${e.javaClass.simpleName}: ${e.message}")
@@ -178,6 +186,8 @@ class JarvisService : Service() {
             // Si hace más de 2 horas que no se habla con JARVIS, saluda según la hora del día.
             val ahora = System.currentTimeMillis()
             val largo = ahora - ultimaCharla > 2 * 60 * 60_000L
+            // Auricular Bluetooth: la charla sigue por el auricular (micrófono y voz).
+            if (com.jarvis.asistente.voz.Auricular.corresponde(this, enConversacion = true)) com.jarvis.asistente.voz.Auricular.abrir(this)
             val dijo = try {
                 if (largo) Habla.preparada(Frases.saludoDelMomento()) else Habla.saludo()
             } catch (_: Exception) { false }
@@ -226,6 +236,9 @@ class JarvisService : Service() {
             avisarCambio()
             thread(name = "jarvis-accion") {
                 var orden = Interprete.interpretar(texto)
+                // Pregunta sobre la memoria sin dato que la conteste: mejor que la piense el cerebro.
+                if (orden is Orden.Consultar && (Cerebro.disponible(this) || Gemini.activo(this)) &&
+                    com.jarvis.asistente.memoria.Memoria.responder(this, texto) == null) orden = Orden.Desconocida
                 if (orden is Orden.Desconocida && (Cerebro.disponible(this) || Gemini.activo(this))) {
                     // Las reglas no la entendieron: se la pasa a Gemma.
                     if (!Cerebro.cargado && !Gemini.activo(this)) try { Habla.decir(this, Frases.unMomento()) } catch (_: Exception) {}
@@ -247,7 +260,7 @@ class JarvisService : Service() {
                 val dicho = Acciones.ejecutar(this, orden)
                 val cierra = orden is Orden.Despedida || orden is Orden.Cancelar || orden is Orden.ModoNoche || orden is Orden.Buscame
                 // Órdenes que ponen sonido (música, tele, apps): JARVIS se retira para no escuchar ese audio como si fueran órdenes.
-                val retira = orden is Orden.MusicaTecla || orden is Orden.MusicaBuscar || orden is Orden.Tele || orden is Orden.AbrirApp
+                val retira = orden is Orden.MusicaTecla || orden is Orden.MusicaBuscar || orden is Orden.Tele || orden is Orden.AbrirApp || orden is Orden.Foto
                 handler.post {
                     when {
                         orden is Orden.Apagar -> thread(name = "jarvis-apagar") {
@@ -321,6 +334,7 @@ class JarvisService : Service() {
         avisarCambio()
         Registro.anotar(this, parte, "Rutina de despertar${if (respaldo) " (respaldo)" else ""}")
         Acciones.quitarModoNoche(this)
+        Comentarios.yaSaludo(this)
         Cerebro.nuevaCharla()
         thread(name = "jarvis-despertar") {
             val c = java.util.Calendar.getInstance()
@@ -369,6 +383,37 @@ class JarvisService : Service() {
         }
     }
 
+    /** Se conectó o desconectó un auricular Bluetooth con micrófono. */
+    private fun alCambiarAuricular(conectado: Boolean) {
+        val modo = com.jarvis.asistente.voz.Auricular.modo(this)
+        Registro.anotar(this, parte, "Auricular Bluetooth ${if (conectado) "conectado" else "desconectado"} (modo: ${modo.titulo})")
+        if (!activo || atendiendo || microfonoPausado) return
+        if (modo == com.jarvis.asistente.voz.Auricular.Modo.SIEMPRE) {
+            // Se reabre el micrófono para pasar al del auricular (o volver al del teléfono).
+            cerrarMicrofono()
+            if (conectado) {
+                atendiendo = true
+                thread(name = "jarvis-auricular") {
+                    if (com.jarvis.asistente.voz.Auricular.abrir(this)) try { Habla.decir(this, "Auriculares conectados, señor. Lo escucho por aquí.") } catch (_: Exception) {}
+                    handler.post { atendiendo = false; if (activo && !microfonoPausado) abrirMicrofono() }
+                }
+            } else abrirMicrofono()
+        }
+    }
+
+    /** Comentario propio (personalidad): habla solo si JARVIS está libre y vuelve a esperar «Jarvis». */
+    private fun comentar(frases: List<String>) {
+        if (!activo || atendiendo || microfonoPausado || frases.isEmpty()) return
+        cerrarMicrofono()
+        atendiendo = true
+        avisarCambio()
+        thread(name = "jarvis-comentario") {
+            for (f in frases) try { Habla.decir(this, f) } catch (_: Exception) {}
+            ultimaCharla = System.currentTimeMillis()
+            handler.post { terminarConversacion(null) }
+        }
+    }
+
     /** Dice [frase] y, si [seguir], vuelve a escuchar en modo conversación. */
     private fun hablarYSeguir(frase: String, seguir: Boolean) {
         thread(name = "jarvis-habla") {
@@ -387,6 +432,8 @@ class JarvisService : Service() {
                 val voz = try { Habla.decir(this, frase) } catch (e: Exception) { "error: ${e.message}" }
                 Registro.anotar(this, parte, "Respondió con voz $voz en ${System.currentTimeMillis() - inicio} ms")
             }
+            // Modo «solo al hablar»: se suelta el canal del auricular para que la música vuelva a sonar bien.
+            if (!com.jarvis.asistente.voz.Auricular.corresponde(this, enConversacion = false)) com.jarvis.asistente.voz.Auricular.soltar(this)
             handler.post {
                 atendiendo = false
                 enConversacion = false
@@ -409,6 +456,7 @@ class JarvisService : Service() {
         if (!activo || microfonoPausado) return
         oido?.cancelar(); atendiendo = false; enConversacion = false
         cerrarMicrofono()
+        thread { com.jarvis.asistente.voz.Auricular.soltar(this) }
         microfonoPausado = true
         Registro.anotar(this, parte, "Micrófono en pausa")
         refrescarNotificacion(); avisarCambio()
@@ -495,6 +543,9 @@ class JarvisService : Service() {
 
     override fun onDestroy() {
         if (activo && Vigia.debeEscuchar(this)) Registro.anotar(this, parte, "Se cerró sin que la apagaran (lo cerró el sistema)")
+        comentarios?.detener(); comentarios = null
+        com.jarvis.asistente.voz.Auricular.dejarDeVigilar(this, vigiaAuricular); vigiaAuricular = null
+        com.jarvis.asistente.voz.Auricular.soltar(this)
         handler.removeCallbacksAndMessages(null)
         oido?.cancelar(); oido = null
         cerrarMicrofono()

@@ -74,23 +74,30 @@ class PaginaMemoria(private val a: MainActivity) {
         }
         col.addView(pz.botonGuiones("+ Agregar apodo desde la agenda") { a.elegirContacto() }, pz.lp(arriba = 8))
 
-        val datos = Memoria.datos(a)
-        col.addView(pz.seccion("Lo que JARVIS recuerda · ${datos.size}"))
+        val entradas = Memoria.entradas(a)
+        val datos = entradas.map { it.texto }
+        col.addView(pz.seccion("Lo que JARVIS recuerda · ${datos.size} de ${Memoria.MAXIMO}"))
         if (datos.isEmpty()) col.addView(pz.texto("Nada todavía. Diga «Jarvis, recordá que…».", 13f, Tema.TEXTO_2))
-        datos.reversed().forEach { d ->
+        // Se muestran los 100 más nuevos (con 1000 tarjetas la pantalla se pondría lenta).
+        entradas.asReversed().take(100).forEach { e ->
+            val d = e.texto
             val t = pz.tarjeta().apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(pz.dp(14), pz.dp(4), pz.dp(6), pz.dp(4)) }
-            t.addView(pz.texto(d, 14f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val textos = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+            textos.addView(pz.texto(d, 14f))
+            Memoria.cuando(e.fecha).takeIf { it.isNotEmpty() }?.let { textos.addView(pz.texto(it.replaceFirstChar { c -> c.uppercase() }, 11f, Tema.TEXTO_2)) }
+            t.addView(textos, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             t.addView(pz.botonIcono(Icono.Tipo.BASURA, Tema.TEXTO_2, "Olvidar este dato") {
                 Memoria.borrar(a, d); Registro.anotar(a, "Memoria", "Dato borrado desde la app"); a.refrescar()
             })
             col.addView(t, pz.lp(arriba = 8))
         }
+        if (datos.size > 100) col.addView(pz.texto("…y ${datos.size - 100} datos más antiguos.", 12f, Tema.TEXTO_2), pz.lp(arriba = 8))
         if (datos.isNotEmpty()) col.addView(pz.botonBorde("Olvidar todo", Tema.CORAL) {
             a.dialogo().setTitle("¿Olvidar todo?").setMessage("JARVIS borrará los ${datos.size} datos que recuerda. Los apodos no se tocan.")
                 .setPositiveButton("Olvidar") { _, _ -> Memoria.olvidarTodo(a); Registro.anotar(a, "Memoria", "Todo olvidado desde la app"); a.refrescar() }
                 .setNegativeButton("Cancelar", null).show()
         }, pz.lp(arriba = 12))
-        col.addView(pz.texto("Por voz: «Jarvis, recordá que…» · «¿qué recordás?» · «olvidá todo».", 12f, Tema.TEXTO_2).apply { gravity = Gravity.CENTER }, pz.lp(arriba = 12))
+        col.addView(pz.texto("Por voz: «recordá que…» · «tené en cuenta que…» · «¿dónde dejé…?» · «olvidá todo».", 12f, Tema.TEXTO_2).apply { gravity = Gravity.CENTER }, pz.lp(arriba = 12))
         return raiz
     }
 }
