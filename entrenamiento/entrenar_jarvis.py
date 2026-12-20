@@ -305,6 +305,41 @@ def ruido_color(rng, n):
     return np.fft.irfft(esp / f ** (exp / 2), n)
 
 
+def ruido_vehiculo(rng, n):
+    """Ruido de colectivo/auto sintético: motor (zumbido grave con armónicos que varía), rodadura y traqueteos."""
+    from scipy.ndimage import uniform_filter1d
+    t = np.arange(n) / SR
+    f0 = rng.uniform(22, 65) * (1 + 0.08 * np.sin(2 * np.pi * rng.uniform(0.05, 0.4) * t + rng.uniform(0, 6.3)))
+    fase = 2 * np.pi * np.cumsum(f0) / SR
+    motor = sum(rng.uniform(0.2, 1.0) / k * np.sin(k * fase + rng.uniform(0, 6.3)) for k in range(1, 9))
+    marron = np.cumsum(rng.standard_normal(n)); marron -= uniform_filter1d(marron, 801)
+    rosa = ruido_color(rng, n)
+    from scipy.signal import butter, lfilter
+    b, a_ = butter(2, rng.uniform(300, 1500), btype="low", fs=SR)
+    rodadura = lfilter(b, a_, rosa)
+    x = motor / (np.abs(motor).max() + 1e-9) * rng.uniform(0.3, 1.0) + marron / (np.abs(marron).max() + 1e-9) * rng.uniform(0.3, 1.0) \
+        + rodadura / (np.abs(rodadura).max() + 1e-9) * rng.uniform(0.2, 0.8)
+    for _ in range(int(rng.integers(0, 6))):  # traqueteos y golpes
+        i = int(rng.integers(0, n)); m = int(rng.integers(200, 3000))
+        x[i:i + m] += rng.standard_normal(min(m, n - i)) * np.exp(-np.arange(min(m, n - i)) / (m / 4)) * rng.uniform(0.3, 1.5)
+    return x.astype(np.float32)
+
+
+def canal_telefono(rng, x):
+    """Micrófono de auricular Bluetooth (SCO): banda de teléfono a 8 kHz (o 16 kHz en mSBC) y compresión."""
+    from scipy.signal import butter, lfilter, resample_poly
+    if rng.random() < 0.6:
+        x = resample_poly(resample_poly(x, 1, 2), 2, 1)[: len(x)]
+        b, a_ = butter(4, [rng.uniform(200, 400), rng.uniform(3200, 3600)], btype="band", fs=SR)
+    else:
+        b, a_ = butter(4, [rng.uniform(80, 250), rng.uniform(6000, 7500)], btype="band", fs=SR)
+    x = lfilter(b, a_, x)
+    if rng.random() < 0.5:  # reducción de ruido/compresión del auricular
+        k = rng.uniform(2, 6)
+        x = np.tanh(k * x / (np.abs(x).max() + 1e-9)) / np.tanh(k)
+    return x.astype(np.float32)
+
+
 class Mezclador:
     def __init__(self, t: Path, rng):
         self.rng = rng
@@ -315,7 +350,14 @@ class Mezclador:
     def fondo(self, n):
         r = self.rng
         tipo = r.random()
-        if tipo < 0.45:
+        if r.random() < 0.25:  # colectivo, auto, calle
+            x = ruido_vehiculo(r, n)
+            if self.charla and r.random() < 0.4:  # gente hablando en el colectivo
+                c = self.charla[r.integers(len(self.charla))]
+                pos = int(r.integers(0, max(1, n - len(c))))
+                y = np.zeros(n, np.float32); y[pos:pos + len(c)] = c[: n - pos]
+                x = x / (np.abs(x).max() + 1e-9) + y / (np.abs(y).max() + 1e-9) * r.uniform(0.1, 0.5)
+        elif tipo < 0.45:
             x = self.ruidos[r.integers(len(self.ruidos))]
             ini = r.integers(0, max(1, len(x) - n))
             x = np.resize(x[ini:ini + n], n)
@@ -360,8 +402,10 @@ class Mezclador:
             if voz_rms is None:
                 lienzo = lienzo + f / f_rms * 0.05
             else:
-                snr = r.uniform(-2, 25)
+                snr = r.uniform(-5, 25) if r.random() < 0.3 else r.uniform(-2, 25)
                 lienzo = lienzo + f / f_rms * voz_rms / (10 ** (snr / 20))
+        if r.random() < 0.3:  # todo pasa por el micrófono del auricular Bluetooth
+            lienzo = canal_telefono(r, lienzo)
         pico = np.abs(lienzo).max() + 1e-9
         nivel = 10 ** (r.uniform(-35, -2) / 20)
         return (np.clip(lienzo / pico * nivel, -1, 1) * 32767).astype(np.int16)
