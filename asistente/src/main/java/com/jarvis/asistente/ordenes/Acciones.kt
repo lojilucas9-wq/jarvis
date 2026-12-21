@@ -144,6 +144,23 @@ object Acciones {
         }
     }
 
+    private fun mandarAPc(ctx: Context, o: Orden.MandarAPc): String {
+        val P = com.jarvis.asistente.puente.Puente
+        if (!P.encendido && !P.encender(ctx)) return "No pude abrir la conexión con la computadora, señor."
+        if (P.emparejados(ctx) == 0) return "Primero empareje la computadora, señor: abra mi aplicación, pestaña Ajustes, Computadora."
+        when (o.que) {
+            "texto" -> P.enviarTexto(o.texto ?: return Frases.noSe())
+            else -> {
+                if (ctx.checkSelfPermission(android.Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED)
+                    return "Necesito permiso para ver sus fotos, señor. Puede darlo desde mi aplicación."
+                val img = com.jarvis.asistente.imagenes.Imagenes.ultima(ctx, o.que == "captura")
+                    ?: return if (o.que == "captura") "No encuentro ninguna captura de pantalla, señor." else "No encuentro ninguna foto, señor."
+                if (!P.enviarArchivo(ctx, img.uri, null)) return "No pude leer la imagen, señor."
+            }
+        }
+        return if (P.pcConectada()) "" else "Listo, señor. Le llegará cuando abra la página en la computadora."
+    }
+
     /** Abre la cámara de JARVIS: cuenta 3-2-1, saca la foto y la guarda en el álbum JARVIS. */
     private fun foto(ctx: Context, selfie: Boolean): String {
         if (ctx.checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
@@ -191,6 +208,17 @@ object Acciones {
             (if (cuando.isEmpty()) "Me dijo: " else "Me lo dijo $cuando: ") + d.texto.trimEnd('.') + ", señor."
         } ?: "No tengo nada anotado sobre eso, señor."
         is Orden.Foto -> foto(ctx, o.selfie)
+        is Orden.Computadora -> if (o.encender) {
+            if (!com.jarvis.asistente.puente.Puente.encender(ctx)) "No pude abrir la conexión, señor."
+            else {
+                val dir = com.jarvis.asistente.puente.Puente.direccion(ctx)
+                if (dir == null) "Conexión abierta, señor, pero no estoy en ningún Wi‑Fi."
+                else if (com.jarvis.asistente.puente.Puente.emparejados(ctx) > 0) "Conexión abierta, señor. En la computadora abra la página de JARVIS."
+                else "Conexión abierta, señor. En el navegador de la computadora escriba la dirección que muestra mi aplicación. El código es " +
+                    com.jarvis.asistente.puente.Puente.codigo.toCharArray().joinToString(" ") + "."
+            }
+        } else { com.jarvis.asistente.puente.Puente.apagar(); "Conexión con la computadora cerrada, señor." }
+        is Orden.MandarAPc -> mandarAPc(ctx, o)
         Orden.QueRecuerdas -> {
             val d = Memoria.datos(ctx)
             if (d.isEmpty()) "Todavía no me pidió recordar nada, señor."

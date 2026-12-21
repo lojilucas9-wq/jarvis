@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS</title>
+<style>
+  :root { --fondo:#0B1A33; --nav:#071226; --tarjeta:rgba(19,38,70,.85); --oro:#E9B949; --brillo:#F5D27A; --texto:#F4EEDC; --sec:#A7B4CC; --coral:#FF8E72; --apagado:#5F6F8E; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:radial-gradient(1200px 600px at 50% -200px,#16305a,var(--fondo)); color:var(--texto); font:15px/1.45 "Segoe UI",Inter,system-ui,sans-serif; min-height:100vh; }
+  header { display:flex; align-items:center; gap:14px; padding:18px 28px; background:var(--nav); border-bottom:1px solid rgba(233,185,73,.25); }
+  .nucleo { width:34px; height:34px; border-radius:50%; background:radial-gradient(circle,var(--brillo),var(--oro) 45%,transparent 70%); box-shadow:0 0 18px rgba(233,185,73,.6); animation:latir 3s ease-in-out infinite; }
+  @keyframes latir { 50% { transform:scale(.88); box-shadow:0 0 8px rgba(233,185,73,.4);} }
+  h1 { margin:0; font-size:20px; letter-spacing:.18em; color:var(--oro); font-weight:600; }
+  #estado { margin-left:auto; font-size:13px; color:var(--sec); }
+  #estado.ok::before { content:"●"; color:var(--oro); margin-right:6px; }
+  #estado.mal::before { content:"●"; color:var(--coral); margin-right:6px; }
+  main { max-width:1100px; margin:0 auto; padding:24px; display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+  @media (max-width:820px) { main { grid-template-columns:1fr; } }
+  section { background:var(--tarjeta); border:1px solid rgba(167,180,204,.14); border-radius:16px; padding:20px; }
+  h2 { margin:0 0 12px; font-size:13px; letter-spacing:.14em; text-transform:uppercase; color:var(--sec); font-weight:600; }
+  textarea, input[type=text] { width:100%; background:#0a1730; color:var(--texto); border:1px solid rgba(167,180,204,.25); border-radius:10px; padding:10px 12px; font:inherit; resize:vertical; }
+  textarea:focus, input:focus { outline:none; border-color:var(--oro); }
+  .botones { display:flex; gap:10px; margin-top:10px; flex-wrap:wrap; }
+  button { background:var(--oro); color:var(--fondo); border:0; border-radius:10px; padding:9px 16px; font:600 14px inherit; cursor:pointer; }
+  button.borde { background:transparent; color:var(--oro); border:1px solid var(--oro); }
+  button:disabled { opacity:.5; cursor:default; }
+  #zona { border:2px dashed rgba(233,185,73,.45); border-radius:14px; padding:28px; text-align:center; color:var(--sec); cursor:pointer; transition:.2s; }
+  #zona.encima { background:rgba(233,185,73,.08); border-color:var(--oro); color:var(--texto); }
+  .lista { display:flex; flex-direction:column; gap:10px; max-height:460px; overflow:auto; }
+  .item { background:#0a1730; border-radius:12px; padding:12px 14px; border-left:3px solid var(--oro); }
+  .item .meta { font-size:12px; color:var(--apagado); margin-bottom:4px; }
+  .item pre { margin:0; white-space:pre-wrap; word-break:break-word; font:inherit; }
+  .item a { color:var(--brillo); }
+  .vacio { color:var(--apagado); font-size:14px; }
+  .barra { height:4px; background:#0a1730; border-radius:2px; margin-top:8px; overflow:hidden; } .barra div { height:100%; width:0; background:var(--oro); }
+  #respuesta { margin-top:10px; color:var(--brillo); min-height:1.4em; }
+  #emparejar { max-width:420px; margin:12vh auto; text-align:center; }
+  #emparejar input { text-align:center; font-size:30px; letter-spacing:.4em; padding:14px; margin:18px 0 10px; }
+  .chico { font-size:13px; color:var(--sec); }
+  .ancho { grid-column:1 / -1; }
+</style>
+</head>
+<body>
+<header><div class="nucleo"></div><h1>JARVIS</h1><span id="estado">Conectando…</span></header>
+
+<div id="emparejar" hidden>
+  <section>
+    <h2>Emparejar esta computadora</h2>
+    <p class="chico">Escriba el código de 6 números que aparece en JARVIS (Ajustes › Computadora), o el que le dijo en voz alta.</p>
+    <input id="codigo" type="text" inputmode="numeric" maxlength="6" autocomplete="off" autofocus>
+    <div><button id="btnEmparejar">Emparejar</button></div>
+    <p id="errorCodigo" class="chico" style="color:var(--coral)"></p>
+  </section>
+</div>
+
+<main id="app" hidden>
+  <section>
+    <h2>Mandar al teléfono</h2>
+    <div id="zona">Arrastre archivos aquí o haga clic para elegirlos<br><span class="chico">Se guardan en Descargas/JARVIS del teléfono</span></div>
+    <input id="archivos" type="file" multiple hidden>
+    <div id="subidas"></div>
+    <div style="margin-top:16px">
+      <textarea id="texto" rows="4" placeholder="Escriba o pegue un texto…"></textarea>
+      <div class="botones">
+        <button id="btnTexto">Enviar texto</button>
+        <button id="btnPorta" class="borde" title="Queda listo para pegar en el teléfono">Copiar al portapapeles del teléfono</button>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Recibido del teléfono</h2>
+    <div id="recibidos" class="lista"><div class="vacio">Todavía nada. Diga «Jarvis, mandá la última foto a la compu» o use Compartir → «A la computadora (JARVIS)».</div></div>
+  </section>
+
+  <section class="ancho">
+    <h2>Pedirle algo a JARVIS</h2>
+    <div class="botones" style="margin-top:0">
+      <input id="orden" type="text" placeholder="Por ejemplo: poné una alarma a las 7 · ¿qué tiempo hace mañana? · anotá pan" style="flex:1">
+      <button id="btnOrden">Enviar</button>
+    </div>
+    <div id="respuesta"></div>
+    <p class="chico">Llamadas, WhatsApp y fotos solo por voz. Con el teléfono bloqueado, JARVIS hace solo lo inofensivo.</p>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+let token = localStorage.getItem("jarvis_token") || "";
+let ultimo = Number(sessionStorage.getItem("jarvis_ultimo") || 0);
+let pendientes = 0;
+const tituloBase = document.title;
+
+function estado(t, ok) { const e = $("#estado"); e.textContent = t; e.className = ok ? "ok" : "mal"; }
+
+async function api(ruta, opciones = {}) {
+  opciones.headers = Object.assign({ "X-Jarvis": token }, opciones.headers || {});
+  const r = await fetch(ruta, opciones);
+  if (r.status === 401) { token = ""; localStorage.removeItem("jarvis_token"); mostrarEmparejar(); throw new Error("sin emparejar"); }
+  return r;
+}
+
+function mostrarEmparejar() { $("#app").hidden = true; $("#emparejar").hidden = false; estado("Sin emparejar", false); $("#codigo").focus(); }
+function mostrarApp() { $("#emparejar").hidden = true; $("#app").hidden = false; }
+
+$("#btnEmparejar").onclick = async () => {
+  const codigo = $("#codigo").value.replace(/\D/g, "");
+  $("#errorCodigo").textContent = "";
+  try {
+    const r = await fetch("/api/emparejar", { method: "POST", body: JSON.stringify({ codigo }) });
+    const j = await r.json();
+    if (!r.ok) { $("#errorCodigo").textContent = "Código incorrecto. Mire el código actual en el teléfono."; return; }
+    token = j.token; localStorage.setItem("jarvis_token", token);
+    mostrarApp(); escuchar();
+  } catch (e) { $("#errorCodigo").textContent = "No se pudo conectar con el teléfono."; }
+};
+$("#codigo").addEventListener("keydown", e => { if (e.key === "Enter") $("#btnEmparejar").click(); });
+
+function copiar(texto) {
+  const t = document.createElement("textarea"); t.value = texto; document.body.appendChild(t); t.select();
+  try { document.execCommand("copy"); } catch (e) {}
+  t.remove();
+}
+
+function hora(ms) { return new Date(ms).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }); }
+function kb(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
+
+function mostrarItem(it) {
+  const lista = $("#recibidos");
+  const vacio = lista.querySelector(".vacio"); if (vacio) vacio.remove();
+  const d = document.createElement("div"); d.className = "item";
+  const meta = document.createElement("div"); meta.className = "meta";
+  if (it.tipo === "texto") {
+    meta.textContent = "Texto · " + hora(it.cuando);
+    const pre = document.createElement("pre"); pre.textContent = it.texto;
+    const b = document.createElement("button"); b.className = "borde"; b.textContent = "Copiar"; b.style.marginTop = "8px";
+    b.onclick = () => { copiar(it.texto); b.textContent = "Copiado"; setTimeout(() => b.textContent = "Copiar", 1500); };
+    d.append(meta, pre, b);
+  } else {
+    meta.textContent = "Archivo · " + kb(it.tam) + " · " + hora(it.cuando);
+    const a = document.createElement("a"); a.textContent = it.nombre; a.href = "#";
+    a.onclick = e => { e.preventDefault(); bajar(it); };
+    d.append(meta, a);
+    bajar(it);
+  }
+  lista.prepend(d);
+  if (document.hidden) { pendientes++; document.title = `(${pendientes}) ${tituloBase}`; }
+}
+
+async function bajar(it) {
+  try {
+    const r = await api("/api/archivo/" + it.id);
+    if (!r.ok) return;
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href = url; a.download = it.nombre || "archivo"; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  } catch (e) {}
+}
+
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { pendientes = 0; document.title = tituloBase; } });
+
+async function escuchar() {
+  while (token) {
+    try {
+      const r = await api("/api/eventos?desde=" + ultimo);
+      const j = await r.json();
+      estado("Conectado al teléfono", true);
+      if (ultimo === 0 && !sessionStorage.getItem("jarvis_ultimo")) {
+        // Al abrir la página por primera vez se muestran los últimos sin descargarlos todos de golpe.
+        j.items.slice(-5).forEach(it => it.tipo === "texto" ? mostrarItem(it) : mostrarSinBajar(it));
+      } else j.items.forEach(mostrarItem);
+      ultimo = j.ultimo; sessionStorage.setItem("jarvis_ultimo", ultimo);
+    } catch (e) {
+      if (!token) return;
+      estado("Sin conexión con el teléfono (¿mismo Wi‑Fi? ¿conexión encendida?)", false);
+      await new Promise(r => setTimeout(r, 4000));
+    }
+  }
+}
+function mostrarSinBajar(it) {
+  const original = bajar; bajar = () => {}; mostrarItem(it); bajar = original;
+}
+
+// ---- mandar al teléfono
+$("#zona").onclick = () => $("#archivos").click();
+$("#archivos").onchange = e => { [...e.target.files].forEach(subir); e.target.value = ""; };
+["dragenter", "dragover"].forEach(ev => $("#zona").addEventListener(ev, e => { e.preventDefault(); $("#zona").classList.add("encima"); }));
+["dragleave", "drop"].forEach(ev => $("#zona").addEventListener(ev, e => { e.preventDefault(); $("#zona").classList.remove("encima"); }));
+$("#zona").addEventListener("drop", e => [...e.dataTransfer.files].forEach(subir));
+
+function subir(f) {
+  const fila = document.createElement("div"); fila.className = "chico"; fila.style.marginTop = "10px";
+  fila.innerHTML = `<span></span><div class="barra"><div></div></div>`;
+  fila.querySelector("span").textContent = f.name + " · " + kb(f.size);
+  $("#subidas").prepend(fila);
+  const x = new XMLHttpRequest();
+  x.open("POST", "/api/subir?nombre=" + encodeURIComponent(f.name));
+  x.setRequestHeader("X-Jarvis", token);
+  x.upload.onprogress = e => { if (e.lengthComputable) fila.querySelector(".barra div").style.width = (100 * e.loaded / e.total) + "%"; };
+  x.onload = () => { fila.querySelector("span").textContent = f.name + (x.status === 200 ? " · enviado ✓" : " · error"); };
+  x.onerror = () => { fila.querySelector("span").textContent = f.name + " · no se pudo enviar"; };
+  x.send(f);
+}
+
+async function mandar(ruta, boton) {
+  const t = $("#texto").value; if (!t.trim()) return;
+  boton.disabled = true;
+  try { const r = await api(ruta, { method: "POST", body: t }); if (r.ok) { $("#texto").value = ""; boton.textContent = "Enviado ✓"; } }
+  catch (e) { boton.textContent = "Error"; }
+  setTimeout(() => { boton.disabled = false; boton.textContent = boton.dataset.t; }, 1500);
+}
+$("#btnTexto").dataset.t = $("#btnTexto").textContent; $("#btnPorta").dataset.t = $("#btnPorta").textContent;
+$("#btnTexto").onclick = e => mandar("/api/texto", e.target);
+$("#btnPorta").onclick = e => mandar("/api/portapapeles", e.target);
+
+$("#btnOrden").onclick = async () => {
+  const t = $("#orden").value.trim(); if (!t) return;
+  $("#respuesta").textContent = "…";
+  try { const r = await api("/api/orden", { method: "POST", body: t }); const j = await r.json(); $("#respuesta").textContent = j.respuesta; $("#orden").value = ""; }
+  catch (e) { $("#respuesta").textContent = "No se pudo enviar."; }
+};
+$("#orden").addEventListener("keydown", e => { if (e.key === "Enter") $("#btnOrden").click(); });
+
+if (token) { mostrarApp(); escuchar(); } else mostrarEmparejar();
+</script>
+</body>
+</html>

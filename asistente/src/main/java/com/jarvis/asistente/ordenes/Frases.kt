@@ -102,7 +102,9 @@ object Frases {
         ACTUALIZADO + TARDE + BATERIA_BAJA + CARGANDO + PANTALLA_LARGA + PRIMER_DESBLOQUEO +
         listOf("Aquí estoy, señor.", "Lo dejo, señor.", "Señor, desbloquee el teléfono para eso, por favor.", "Lo siento, señor, no pude hacerlo.",
             "No tengo nada anotado sobre eso, señor.", "No encuentro ninguna captura de pantalla, señor.", "No encuentro ninguna foto, señor.",
-            "Auriculares conectados, señor. Lo escucho por aquí.")).distinct()
+            "Auriculares conectados, señor. Lo escucho por aquí.", "Conexión con la computadora cerrada, señor.",
+            "Señor, le llegó un archivo desde la computadora.", "Señor, le llegó un texto desde la computadora.",
+            "Listo, señor. Le llegará cuando abra la página en la computadora.")).distinct()
 
     val SALUDOS_DEL_MOMENTO = listOf("Buenos días, señor.", "Buenas tardes, señor.", "Buenas noches, señor.")
 }

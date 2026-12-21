@@ -64,6 +64,10 @@ sealed class Orden(val riesgo: Riesgo, val tipo: String) {
     object ListaVaciar : Orden(Riesgo.MEDIO, "lista vaciar")
     /** «¿Dónde estás?»: suena fuerte unos segundos para encontrar el teléfono. */
     object Buscame : Orden(Riesgo.BAJO, "buscar teléfono")
+    /** Del teléfono a la computadora (puente Wi‑Fi): tipo = foto, captura o texto. */
+    class MandarAPc(val que: String, val texto: String?) : Orden(Riesgo.MEDIO, "mandar a la computadora")
+    /** Encender o apagar la conexión con la computadora. */
+    class Computadora(val encender: Boolean) : Orden(Riesgo.MEDIO, "conexión computadora")
     /** Respuesta de conversación libre de Gemma (no hace nada en el teléfono). */
     class Charla(val respuesta: String) : Orden(Riesgo.BAJO, "charla")
     object Desconocida : Orden(Riesgo.BAJO, "desconocida")
@@ -119,6 +123,9 @@ object Interprete {
     fun interpretar(texto: String): Orden {
         val t = normalizar(texto)
         fun tiene(vararg p: String) = p.any { Regex("\\b$it\\b").containsMatchIn(t) }
+
+        // Computadora (antes que imágenes y WhatsApp: «mandá la última foto a la compu»).
+        computadora(texto, t)?.let { return it }
 
         // Imágenes: «mandale la última captura a Juan» (antes que WhatsApp), «sacá una foto».
         imagenes(t)?.let { return it }
@@ -200,6 +207,25 @@ object Interprete {
             .find(t)?.let { return Orden.AbrirApp(it.groupValues[1].trim()) }
 
         return Orden.Desconocida
+    }
+
+    private val PC = "(?:la |mi )?(?:compu|computadora|computador|pc|notebook|laptop|ordenador|maquina)"
+
+    /** «mandá la última foto a la compu», «mandale a la compu: hola», «conectá la compu», «desconectá la compu». */
+    private fun computadora(original: String, t: String): Orden? {
+        if (Regex("^(?:jarvis )?(?:conecta|conectate a|conectame|conectar|prende|activa|abri) (?:la conexion (?:con|a) )?$PC$").containsMatchIn(t)) return Orden.Computadora(true)
+        if (Regex("^(?:jarvis )?(?:desconecta|desconectate de|apaga|corta|cerra|desactiva) (?:la conexion (?:con|a) )?$PC$").containsMatchIn(t)) return Orden.Computadora(false)
+        if (!Regex("\\b(?:compu|computadora|computador|pc|notebook|laptop|ordenador)\\b").containsMatchIn(t)) return null
+        Regex("^(?:jarvis )?(?:manda|mandale|mandame|envia|enviale|pasa|pasale|pasame|tira|tirale|lleva|llevale|comparti)(?:la|lo)? (?:la |esa |esta )?(?:ultima |ultimas )?(captura(?: de pantalla)?|pantallazo|screenshot|foto|selfie|imagen|fotito)(?: que (?:saque|tome|hice))? (?:a|para|al|en) $PC$").find(t)?.let { m ->
+            val tipo = m.groupValues[1]
+            return Orden.MandarAPc(if (tipo.startsWith("captura") || tipo == "pantallazo" || tipo == "screenshot") "captura" else "foto", null)
+        }
+        // Texto: «mandale a la compu: …», «mandá a la compu que …», «escribí en la compu …» (se usa el original para conservar mayúsculas).
+        val o = original.trim().replace(Regex("^[¿¡]+"), "")
+        Regex("^(?:jarvis,?\\s+)?(?:mand[aá](?:le)?|envi[aá](?:le)?|pas[aá](?:le)?|escrib[ií](?:le)?|anot[aá])\\s+(?:a|en|para|al)\\s+(?:la\\s+|mi\\s+)?(?:compu|computadora|computador|pc|notebook|laptop|ordenador)[,:]?\\s+(?:(?:que|diciendo|el texto|esto)[,:]?\\s+)?(.+)$", RegexOption.IGNORE_CASE).find(o)?.let { m ->
+            return Orden.MandarAPc("texto", m.groupValues[1].trim().trimEnd('.'))
+        }
+        return null
     }
 
     /** «mandale la última captura a Juan», «pasale la foto a mamá», «sacá una foto», «sacate una selfie». */

@@ -109,6 +109,33 @@ class PaginaAjustes(private val a: MainActivity) {
             pz.filaLista("Clave de Gemini", if (hayClave) "Guardada y cifrada en el teléfono" else "Falta: es gratis en aistudio.google.com",
                 pz.flecha(), ultimo = true, colorSub = if (hayClave) Tema.TEXTO_2 else Tema.CORAL) { dialogoClave() })
 
+        val P = com.jarvis.asistente.puente.Puente
+        P.alCambiar = { a.ui.post { a.refrescar() } }
+        val dirPc = P.direccion(a)
+        val nPc = P.emparejados(a)
+        pz.grupo(col, "Computadora (Wi‑Fi)",
+            pz.filaLista("Conexión con la computadora", if (P.encendido) (if (P.pcConectada()) "Encendida · computadora conectada" else "Encendida") else "Apagada · también por voz: «Jarvis, conectá la compu»",
+                pz.Interruptor(P.encendido, "Conexión con la computadora") { si ->
+                    if (si) { if (!P.encender(a)) a.aviso("No se pudo abrir la conexión.") } else P.apagar()
+                    a.refrescar() }),
+            pz.filaLista("1. En el navegador de la PC escriba", if (!P.encendido) "Encienda la conexión primero" else dirPc ?: "El teléfono no está en un Wi‑Fi", null,
+                colorSub = if (P.encendido && dirPc != null) Tema.ORO else Tema.TEXTO_2),
+            pz.filaLista("2. Código para emparejar", if (P.encendido) P.codigo.chunked(3).joinToString(" ") + " · sirve una vez, 15 minutos" else "—", null,
+                colorSub = if (P.encendido) Tema.ORO else Tema.TEXTO_2),
+            pz.filaLista("Equipos emparejados", if (nPc == 0) "Ninguno" else "$nPc · toque para olvidarlos", if (nPc > 0) pz.flecha() else null) {
+                if (nPc > 0) a.dialogo().setTitle("¿Olvidar las computadoras?").setMessage("Tendrán que emparejarse de nuevo con un código.")
+                    .setPositiveButton("Olvidar") { _, _ -> P.olvidarEquipos(a); a.refrescar() }.setNegativeButton("Cancelar", null).show()
+            },
+            pz.filaLista("Enviar el portapapeles a la PC", "Lo que copió en el teléfono aparece en la página", pz.flecha(), ultimo = true) {
+                val t = a.getSystemService(android.content.ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(a)?.toString()
+                when {
+                    t.isNullOrBlank() -> a.aviso("El portapapeles está vacío.")
+                    nPc == 0 -> a.aviso("Primero empareje la computadora.")
+                    !P.encendido && !P.encender(a) -> a.aviso("No se pudo abrir la conexión.")
+                    else -> { P.enviarTexto(t); a.aviso("Enviado a la computadora.") }
+                }
+            })
+
         val modoAur = com.jarvis.asistente.voz.Auricular.modo(a)
         val hayAur = com.jarvis.asistente.voz.Auricular.conectado(a)
         pz.grupo(col, "Auriculares Bluetooth",

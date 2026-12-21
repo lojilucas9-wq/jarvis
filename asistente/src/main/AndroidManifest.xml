@@ -98,6 +98,20 @@
         <activity android:name=".imagenes.FotoActivity" android:exported="false" android:screenOrientation="portrait"
             android:excludeFromRecents="true" android:taskAffinity="com.jarvis.asistente.foto"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+        <!-- Compartir → «JARVIS a la computadora» -->
+        <activity android:name=".puente.CompartirActivity" android:exported="true" android:label="A la computadora (JARVIS)"
+            android:excludeFromRecents="true" android:noHistory="true" android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
         <activity android:name=".ui.MiVozActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <!-- Pantalla de alarma: aparece encima del bloqueo y enciende la pantalla. -->

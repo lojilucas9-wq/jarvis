@@ -65,6 +65,7 @@ class JarvisService : Service() {
             ACCION_PAUSAR -> { pausar(); return START_NOT_STICKY }
             ACCION_REANUDAR -> { reanudar(); return START_NOT_STICKY }
             ACCION_RECORDAR -> { if (activo) recordar(intent.getStringExtra(EXTRA_TEXTO) ?: ""); return START_NOT_STICKY }
+            ACCION_DECIR -> { if (activo) comentar(listOf(intent.getStringExtra(EXTRA_TEXTO) ?: "").filter { it.isNotBlank() }); return START_NOT_STICKY }
         }
         val despertarAhora = intent?.action == ACCION_DESPERTAR
         val esRespaldo = intent?.getBooleanExtra(EXTRA_RESPALDO, false) ?: false
@@ -619,6 +620,12 @@ class JarvisService : Service() {
         fun despertar(ctx: Context, respaldo: Boolean) = try {
             ctx.startForegroundService(Intent(ctx, JarvisService::class.java).setAction(ACCION_DESPERTAR).putExtra(EXTRA_RESPALDO, respaldo))
         } catch (e: Exception) { Registro.anotar(ctx, "Despertador", "No se pudo arrancar a JARVIS: ${e.javaClass.simpleName}"); null }
+
+        const val ACCION_DECIR = "com.jarvis.asistente.DECIR"
+        /** Aviso corto en voz alta, solo si la escucha está encendida y libre. */
+        fun decir(ctx: Context, texto: String) = try {
+            if (activo) ctx.startService(Intent(ctx, JarvisService::class.java).setAction(ACCION_DECIR).putExtra(EXTRA_TEXTO, texto)) else null
+        } catch (_: Exception) { null }
 
         fun decirRecordatorio(ctx: Context, texto: String) = try {
             ctx.startService(Intent(ctx, JarvisService::class.java).setAction(ACCION_RECORDAR).putExtra(EXTRA_TEXTO, texto))

@@ -19,5 +19,6 @@ class JarvisApp : Application() {
             } catch (_: Throwable) {}
             anterior?.uncaughtException(hilo, e)
         }
+        com.jarvis.asistente.puente.Avisos.iniciar(this)
     }
 }
