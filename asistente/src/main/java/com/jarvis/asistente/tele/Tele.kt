@@ -32,8 +32,9 @@ object Tele {
     /** Envía una tecla [veces] veces (cada vez es una pulsación distinta). */
     fun enviar(ctx: Context, tecla: Tecla, veces: Int = 1) {
         // Encender/apagar: los Philips ignoran un solo cuadro (evita apagados por reflejos); el control real
-        // repite el cuadro mientras se aprieta. Se mantiene «apretado» ~0,5 s.
-        val repetir = if (tecla == Tecla.ENCENDER) 5 else 1
+        // repite el cuadro mientras se aprieta. Se mantiene «apretado» ~0,5 s. Las demás teclas van dos veces
+        // (mismo bit de alternancia = una sola pulsación) para que un cuadro perdido no haga fallar la orden.
+        val repetir = if (tecla == Tecla.ENCENDER) 5 else 2
         repeat(veces.coerceIn(1, 10)) { i ->
             if (i > 0) Thread.sleep(250)
             pulsar(ctx, if (protocolo(ctx) == "RC5") tecla.rc5 else tecla.rc6, repetir)
