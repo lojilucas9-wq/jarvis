@@ -11,8 +11,12 @@ import android.hardware.ConsumerIrManager
  */
 object Tele {
     enum class Tecla(val rc6: Int, val rc5: Int) {
+        // Códigos RC6 de los controles Philips actuales (Flipper-IRDB: 7956, OLED806, PUT6103). En RC5 no hay
+        // teclas de Netflix/YouTube/flechas estándar: se mandan igual por si el televisor las entiende.
         ENCENDER(0x0C, 12), VOL_MAS(0x10, 16), VOL_MENOS(0x11, 17), SILENCIO(0x0D, 13),
-        CANAL_MAS(0x4C, 32), CANAL_MENOS(0x4D, 33), FUENTE(0x38, 56), ATRAS(0x0A, 10), OK(0x5C, 87),
+        CANAL_MAS(0x20, 32), CANAL_MENOS(0x21, 33), FUENTE(0x38, 56), ATRAS(0x0A, 10), OK(0x5C, 87),
+        ARRIBA(0x58, 80), ABAJO(0x59, 81), IZQUIERDA(0x5A, 85), DERECHA(0x5B, 86), INICIO(0x54, 82),
+        NETFLIX(0x76, 0x76), YOUTUBE(0x79, 0x79),
     }
 
     private const val FRECUENCIA = 36_000
@@ -27,9 +31,12 @@ object Tele {
 
     /** Envía una tecla [veces] veces (cada vez es una pulsación distinta). */
     fun enviar(ctx: Context, tecla: Tecla, veces: Int = 1) {
+        // Encender/apagar: los Philips ignoran un solo cuadro (evita apagados por reflejos); el control real
+        // repite el cuadro mientras se aprieta. Se mantiene «apretado» ~0,5 s.
+        val repetir = if (tecla == Tecla.ENCENDER) 5 else 1
         repeat(veces.coerceIn(1, 10)) { i ->
             if (i > 0) Thread.sleep(250)
-            pulsar(ctx, if (protocolo(ctx) == "RC5") tecla.rc5 else tecla.rc6)
+            pulsar(ctx, if (protocolo(ctx) == "RC5") tecla.rc5 else tecla.rc6, repetir)
         }
     }
 
@@ -41,12 +48,21 @@ object Tele {
         }
     }
 
-    private fun pulsar(ctx: Context, comando: Int) {
+    /** Una pulsación; con [repetir] > 1 se envía el mismo cuadro (mismo bit de alternancia) como tecla sostenida. */
+    private fun pulsar(ctx: Context, comando: Int, repetir: Int = 1) {
         val ir = ctx.getSystemService(Context.CONSUMER_IR_SERVICE) as? ConsumerIrManager
             ?: throw IllegalStateException("sin infrarrojo")
         if (!ir.hasIrEmitter()) throw IllegalStateException("sin emisor infrarrojo")
         toggle = !toggle
-        val patron = if (protocolo(ctx) == "RC5") rc5(0, comando, toggle) else rc6(0, comando, toggle)
+        val esRc5 = protocolo(ctx) == "RC5"
+        val cuadro = if (esRc5) rc5(0, comando, toggle) else rc6(0, comando, toggle)
+        // Período de repetición del control original: RC6 ≈ 107 ms, RC5 ≈ 114 ms (el resto se rellena apagado).
+        val periodo = if (esRc5) 113_778 else 106_667
+        val dur = cuadro.sum()
+        val patron = if (repetir <= 1) cuadro else IntArray(cuadro.size * repetir) { i ->
+            val v = cuadro[i % cuadro.size]
+            if (i % cuadro.size == cuadro.size - 1) v + maxOf(0, periodo - dur) else v
+        }
         ir.transmit(FRECUENCIA, patron)
     }
 

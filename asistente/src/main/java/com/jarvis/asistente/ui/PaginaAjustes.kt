@@ -177,7 +177,9 @@ class PaginaAjustes(private val a: MainActivity) {
                 else "El de los televisores más viejos. Toque para volver a RC6", pz.flecha()) {
                 Tele.setProtocolo(a, if (proto == "RC6") "RC5" else "RC6"); a.refrescar() },
             pz.filaLista("Probar: subir volumen", "Apunte el teléfono al televisor", pz.flecha()) { probarTele(Tele.Tecla.VOL_MAS) },
-            pz.filaLista("Probar: encender / apagar", "Si no responde, cambie el protocolo", pz.flecha(), ultimo = true) { probarTele(Tele.Tecla.ENCENDER) })
+            pz.filaLista("Probar: encender / apagar", "Si no responde, cambie el protocolo", pz.flecha()) { probarTele(Tele.Tecla.ENCENDER) },
+            pz.filaLista("Probar: canal siguiente", "Con la tele en un canal de aire o cable", pz.flecha()) { probarTele(Tele.Tecla.CANAL_MAS) },
+            pz.filaLista("Probar: Netflix", "Abre Netflix en la tele", pz.flecha(), ultimo = true) { probarTele(Tele.Tecla.NETFLIX) })
 
         val perms = a.permisos()
         val necesarios = perms.filter { !it.manual }

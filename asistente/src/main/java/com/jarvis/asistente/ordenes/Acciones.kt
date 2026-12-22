@@ -417,6 +417,9 @@ object Acciones {
         val t = when (o.tecla) {
             "vol_mas" -> Tele.Tecla.VOL_MAS; "vol_menos" -> Tele.Tecla.VOL_MENOS; "silencio" -> Tele.Tecla.SILENCIO
             "canal_mas" -> Tele.Tecla.CANAL_MAS; "canal_menos" -> Tele.Tecla.CANAL_MENOS; "fuente" -> Tele.Tecla.FUENTE
+            "netflix" -> Tele.Tecla.NETFLIX; "youtube" -> Tele.Tecla.YOUTUBE
+            "arriba" -> Tele.Tecla.ARRIBA; "abajo" -> Tele.Tecla.ABAJO; "izquierda" -> Tele.Tecla.IZQUIERDA; "derecha" -> Tele.Tecla.DERECHA
+            "ok" -> Tele.Tecla.OK; "atras" -> Tele.Tecla.ATRAS; "inicio" -> Tele.Tecla.INICIO
             else -> Tele.Tecla.ENCENDER
         }
         Tele.enviar(ctx, t, o.veces)

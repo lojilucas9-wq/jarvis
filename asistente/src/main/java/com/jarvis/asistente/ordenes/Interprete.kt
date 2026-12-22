@@ -51,7 +51,8 @@ sealed class Orden(val riesgo: Riesgo, val tipo: String) {
     class MusicaTecla(val accion: String) : Orden(Riesgo.BAJO, "música $accion")
     /** Busca y reproduce una canción, artista o lista. app = «spotify», «youtube»… o null (la que haya). */
     class MusicaBuscar(val busqueda: String, val app: String?) : Orden(Riesgo.MEDIO, "buscar música")
-    /** Televisor por infrarrojo: tecla = encender, vol_mas, vol_menos, silencio, canal_mas, canal_menos, fuente; o canal. */
+    /** Televisor por infrarrojo: tecla = encender, vol_mas, vol_menos, silencio, canal_mas, canal_menos, fuente,
+     *  netflix, youtube, arriba, abajo, izquierda, derecha, ok, atras, inicio; o canal. */
     class Tele(val tecla: String, val veces: Int = 1, val canal: Int? = null) : Orden(Riesgo.BAJO, "televisor")
     /** «Buenas noches, Jarvis»: no molestar, pausa la música y dice la próxima alarma. */
     object ModoNoche : Orden(Riesgo.BAJO, "modo noche")
@@ -267,10 +268,21 @@ object Interprete {
             tiene("volumen", "sonido") || tiene("mas fuerte") -> Orden.Tele("vol_mas", if (veces > 1) veces else 3)
             tiene("mas bajo") -> Orden.Tele("vol_menos", if (veces > 1) veces else 3)
             tiene("silencia", "silencio", "mute", "mutea") -> Orden.Tele("silencio")
-            canal && tiene("anterior", "atras", "baja", "bajar", "volve") -> Orden.Tele("canal_menos", veces)
+            canal && tiene("anterior", "atras", "baja", "bajar", "bajalo", "volve", "abajo", "menos") -> Orden.Tele("canal_menos", veces)
             canal -> Orden.Tele("canal_mas", veces)
+            tiene("netflix") -> Orden.Tele("netflix")
+            tiene("youtube", "you tube") -> Orden.Tele("youtube")
             tiene("entrada", "fuente", "hdmi", "source") -> Orden.Tele("fuente")
-            tiene("apaga", "apagar", "apagala", "prende", "prender", "prendela", "enciende", "encender", "encendela") -> Orden.Tele("encender")
+            tiene("apaga", "apagar", "apagala", "apague", "prende", "prender", "prendela", "prenda", "enciende", "encende",
+                "encender", "encendela", "encienda") -> Orden.Tele("encender")
+            // Moverse por los menús de la tele: «tele arriba», «bajá en la tele», «aceptar en la tele».
+            tiene("arriba", "subi", "sube") -> Orden.Tele("arriba", veces)
+            tiene("abajo", "baja", "bajá", "bajar") -> Orden.Tele("abajo", veces)
+            tiene("izquierda") -> Orden.Tele("izquierda", veces)
+            tiene("derecha") -> Orden.Tele("derecha", veces)
+            tiene("ok", "okey", "aceptar", "acepta", "elegi", "elegir", "entra", "selecciona", "dale play") -> Orden.Tele("ok")
+            tiene("atras", "volve", "volver") -> Orden.Tele("atras")
+            tiene("inicio", "menu", "home", "principal") -> Orden.Tele("inicio")
             else -> null
         }
     }
