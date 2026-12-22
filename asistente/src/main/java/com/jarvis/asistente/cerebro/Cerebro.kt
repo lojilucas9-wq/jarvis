@@ -66,20 +66,40 @@ object Cerebro {
     private fun cargar(ctx: Context): Engine {
         engine?.let { return it }
         val f = Modelos.archivoGemma(ctx) ?: throw IllegalStateException("Gemma no está descargado")
+        val pr = ctx.getSharedPreferences("cerebro", Context.MODE_PRIVATE)
+        // Después de una falla total no se reintenta en cada «Jarvis» (cada intento puede tumbar la app).
+        val pausa = pr.getLong("falla_hasta", 0)
+        if (System.currentTimeMillis() < pausa) throw IllegalStateException("Gemma en pausa tras fallar (reintento más tarde)")
+        // Si la app se cerró mientras cargaba en GPU (pasa tras actualizar el sistema), esta vez va directo a CPU.
+        val murioEn = pr.getString("cargando", null)
+        if (murioEn != null) Registro.anotar(ctx, PARTE, "La última vez la app se cerró cargando Gemma en $murioEn")
+        val sinGpu = murioEn == "GPU" || pr.getBoolean("sin_gpu", false)
+        if (murioEn == "GPU") pr.edit().putBoolean("sin_gpu", true).apply()
+        // Caché propia: la compilada para la versión anterior del sistema puede no servir y hacer fallar la carga.
+        val cache = java.io.File(ctx.cacheDir, "gemma").apply { mkdirs() }
+        if (murioEn != null) cache.deleteRecursively().also { cache.mkdirs() }
         val t0 = System.currentTimeMillis()
         var error: Throwable? = null
-        for ((nombre, backend) in listOf("GPU" to { Backend.GPU() }, "CPU" to { Backend.CPU() })) {
+        val gpu: Pair<String, () -> Backend> = "GPU" to { Backend.GPU() }
+        val cpu: Pair<String, () -> Backend> = "CPU" to { Backend.CPU() }
+        val opciones = if (sinGpu) listOf(cpu) else listOf(gpu, cpu)
+        for ((nombre, backend) in opciones) for (intento in 1..2) {
             try {
-                val e = Engine(EngineConfig(modelPath = f.absolutePath, backend = backend(), cacheDir = ctx.cacheDir.path))
+                pr.edit().putString("cargando", nombre).commit()
+                val e = Engine(EngineConfig(modelPath = f.absolutePath, backend = backend(), cacheDir = cache.path))
                 e.initialize()
+                pr.edit().remove("cargando").remove("falla_hasta").apply()
                 engine = e; motor = nombre; cargado = true; ultimoUso = System.currentTimeMillis()
                 Registro.anotar(ctx, PARTE, "Gemma cargado en $nombre en ${System.currentTimeMillis() - t0} ms")
                 return e
             } catch (e: Throwable) {
+                pr.edit().remove("cargando").apply()
                 error = e
-                Registro.anotar(ctx, PARTE, "Gemma no cargó en $nombre: ${e.javaClass.simpleName}: ${e.message}")
+                Registro.anotar(ctx, PARTE, "Gemma no cargó en $nombre (intento $intento): ${e.javaClass.simpleName}: ${e.message?.take(300)}")
+                if (intento == 1) { cache.deleteRecursively(); cache.mkdirs(); ctx.cacheDir.listFiles()?.filter { it.isFile && (it.name.contains("xnnpack") || it.name.endsWith(".cache") || it.name.contains("litertlm")) }?.forEach { it.delete() } }
             }
         }
+        pr.edit().putLong("falla_hasta", System.currentTimeMillis() + 6 * 60 * 60_000L).apply()
         throw error ?: IllegalStateException("Gemma no cargó")
     }
 
