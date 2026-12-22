@@ -70,13 +70,21 @@ object Puente {
     fun direccionSegura(ctx: Context): String? = ipLocal(ctx)?.let { "https://$it:$PUERTO_SEGURO" }
 
     private fun ipLocal(ctx: Context): String? {
+        // 1) Wi‑Fi de la casa (el teléfono conectado como cliente).
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
-        val redes = cm.allNetworks.mapNotNull { cm.getLinkProperties(it) }
-        val props: List<LinkProperties> = redes.sortedByDescending { it.interfaceName?.startsWith("wlan") == true }
-        for (lp in props) for (la in lp.linkAddresses) {
+        val props: List<LinkProperties> = cm.allNetworks.mapNotNull { cm.getLinkProperties(it) }
+        for (lp in props) if (lp.interfaceName?.startsWith("wlan") == true) for (la in lp.linkAddresses) {
             val a = la.address
             if (a is Inet4Address && a.isSiteLocalAddress) return a.hostAddress
         }
+        // 2) Punto de acceso del propio teléfono (la PC conectada a él): no figura como «red» en Android.
+        //    Se excluyen los datos móviles (rmnet/ccmni), que también pueden tener direcciones 10.x.
+        try {
+            val ifs = java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                .filter { it.isUp && !it.isLoopback && !Regex("^(rmnet|ccmni|dummy|tun|ppp|v4-)").containsMatchIn(it.name) }
+                .sortedByDescending { Regex("^(ap|swlan|softap|wlan)").containsMatchIn(it.name) }
+            for (ni in ifs) for (a in ni.inetAddresses.toList()) if (a is Inet4Address && a.isSiteLocalAddress) return a.hostAddress
+        } catch (_: Exception) {}
         return null
     }
 
