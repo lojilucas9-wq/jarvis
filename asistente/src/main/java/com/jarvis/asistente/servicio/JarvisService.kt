@@ -54,6 +54,10 @@ class JarvisService : Service() {
     private var ultimaDeteccion = 0L
     @Volatile private var saludosPedidos = false
     private var ultimaCharla = 0L
+    /** Escucha continua: después del primer «Jarvis» desde que se encendió, ya no hace falta repetirlo. */
+    private var sesionAbierta = false
+    /** Escuchando sin «Jarvis» entre conversaciones: solo se hacen órdenes claras, lo demás se ignora callado. */
+    private var libre = false
     private var comentarios: Comentarios? = null
     private var vigiaAuricular: android.media.AudioDeviceCallback? = null
 
@@ -91,6 +95,8 @@ class JarvisService : Service() {
         activo = true
         microfonoPausado = false
         atendiendo = false
+        sesionAbierta = false
+        libre = false
         oido = Oido(this)
         pitido = try { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) } catch (_: Exception) { null }
         abrirMicrofono()
@@ -199,6 +205,8 @@ class JarvisService : Service() {
         hilo = null
         if (!activo) return
         atendiendo = true
+        libre = false
+        if (continua(this) && !sesionAbierta) { sesionAbierta = true; Registro.anotar(this, parte, "Escucha continua: ya no hace falta decir «Jarvis» hasta apagarlo") }
         avisarCambio()
         // El cerebro local empieza a cargar mientras JARVIS saluda; cada «Jarvis» es una charla nueva.
         Cerebro.nuevaCharla()
@@ -243,7 +251,13 @@ class JarvisService : Service() {
                     fallos++
                     Registro.anotar(this, parte, "Reconocedor sin texto: ${Oido.describir(error ?: 0)} ($ms ms); sigo escuchando en silencio")
                 }
-                if (System.currentTimeMillis() < limite) {
+                if (libre && musicaSonando()) {
+                    // Con música o video sonando no se escucha libre (sería tomar ese audio como órdenes): vuelve «Jarvis».
+                    Registro.anotar(this, parte, "Escucha continua en pausa: hay audio sonando; vuelve a hacer falta «Jarvis»")
+                    terminarConversacion(null, esperarAudio = true)
+                    return@escuchar
+                }
+                if (libre || System.currentTimeMillis() < limite) {
                     // Pausa breve: algunos errores (11) aparecen si el reconocedor se reabre al instante.
                     handler.postDelayed({ escucharOrden(seguimiento, limite) }, 400)
                     return@escuchar
@@ -258,8 +272,19 @@ class JarvisService : Service() {
             val palabras = texto.split(Regex("\\s+")).size
             Registro.anotar(this, parte, "Orden escuchada${if (seguimiento) " (conversación)" else ""}: $palabras palabras en $ms ms (el texto no se guarda)")
             avisarCambio()
+            val eraLibre = libre
             thread(name = "jarvis-accion") {
                 var orden = Interprete.interpretar(texto)
+                if (eraLibre) {
+                    // Sin «Jarvis» de por medio puede ser una charla con otra persona o la tele: solo órdenes claras.
+                    val nombrado = Regex("\\bjarvis\\b").containsMatchIn(Interprete.normalizar(texto))
+                    val ignorar = !nombrado && (orden is Orden.Desconocida || orden is Orden.Consultar || orden is Orden.Despedida || orden is Orden.Cancelar)
+                    if (ignorar) {
+                        handler.post { Registro.anotar(this, parte, "Escucha continua: frase sin orden, ignorada"); escucharOrden(true) }
+                        return@thread
+                    }
+                    handler.post { libre = false }
+                }
                 // Pregunta sobre la memoria sin dato que la conteste: mejor que la piense el cerebro.
                 if (orden is Orden.Consultar && (Cerebro.disponible(this) || Gemini.activo(this)) &&
                     com.jarvis.asistente.memoria.Memoria.responder(this, texto) == null) orden = Orden.Desconocida
@@ -448,8 +473,11 @@ class JarvisService : Service() {
         }
     }
 
-    /** Dice la despedida (si hay) y vuelve a esperar «Jarvis». */
-    private fun terminarConversacion(frase: String?) {
+    /**
+     * Dice la despedida (si hay) y vuelve a esperar «Jarvis»; con la escucha continua, en cambio, sigue
+     * escuchando libre (sin «Jarvis»). Con [esperarAudio] (música/video sonando) espera «Jarvis» hasta que el audio pare.
+     */
+    private fun terminarConversacion(frase: String?, esperarAudio: Boolean = false) {
         thread(name = "jarvis-fin") {
             if (frase != null) {
                 val inicio = System.currentTimeMillis()
@@ -459,11 +487,42 @@ class JarvisService : Service() {
             // Modo «solo al hablar»: se suelta el canal del auricular para que la música vuelva a sonar bien.
             if (!com.jarvis.asistente.voz.Auricular.corresponde(this, enConversacion = false)) com.jarvis.asistente.voz.Auricular.soltar(this)
             handler.post {
+                if (activo && !microfonoPausado && sesionAbierta && continua(this) && !esperarAudio) {
+                    if (musicaSonando()) {
+                        // Música, tele o un video recién puestos: «Jarvis» hasta que paren; después sigue libre sola.
+                        Registro.anotar(this, parte, "Escucha continua en pausa mientras suena audio")
+                    } else {
+                        if (!libre) Registro.anotar(this, parte, "Escucha continua: sigo atento sin «Jarvis»")
+                        libre = true
+                        atendiendo = true
+                        escucharOrden(true, Long.MAX_VALUE)
+                        return@post
+                    }
+                }
+                libre = false
                 atendiendo = false
                 enConversacion = false
                 if (activo && !microfonoPausado) abrirMicrofono()
+                if (sesionAbierta && continua(this)) { handler.removeCallbacks(volverALibre); handler.postDelayed(volverALibre, 10_000) }
                 avisarCambio()
             }
+        }
+    }
+
+    private fun musicaSonando() = try { getSystemService(AudioManager::class.java).isMusicActive } catch (_: Exception) { false }
+
+    /** Cada 10 s, mientras espera «Jarvis» por audio sonando: si ya paró, vuelve a escuchar libre. */
+    private val volverALibre = object : Runnable {
+        override fun run() {
+            if (!activo || !sesionAbierta || !continua(this@JarvisService)) return
+            if (atendiendo || microfonoPausado) return
+            if (musicaSonando()) { handler.postDelayed(this, 10_000); return }
+            cerrarMicrofono()
+            Registro.anotar(this@JarvisService, parte, "Escucha continua: el audio paró, sigo atento sin «Jarvis»")
+            libre = true
+            atendiendo = true
+            avisarCambio()
+            escucharOrden(true, Long.MAX_VALUE)
         }
     }
 
@@ -478,7 +537,8 @@ class JarvisService : Service() {
 
     private fun pausar() {
         if (!activo || microfonoPausado) return
-        oido?.cancelar(); atendiendo = false; enConversacion = false
+        oido?.cancelar(); atendiendo = false; enConversacion = false; libre = false
+        handler.removeCallbacks(volverALibre)
         cerrarMicrofono()
         thread { com.jarvis.asistente.voz.Auricular.soltar(this) }
         microfonoPausado = true
@@ -489,7 +549,7 @@ class JarvisService : Service() {
     private fun reanudar() {
         if (!activo || !microfonoPausado) return
         microfonoPausado = false
-        if (!atendiendo) abrirMicrofono()
+        if (!atendiendo) { if (sesionAbierta && continua(this)) handler.post(volverALibre) else abrirMicrofono() }
         Registro.anotar(this, parte, "Micrófono reanudado")
         refrescarNotificacion(); avisarCambio()
     }
@@ -610,6 +670,8 @@ class JarvisService : Service() {
         /** La pantalla principal se suscribe para refrescar el estado. */
         var alCambiar: (() -> Unit)? = null
 
+        fun continua(ctx: Context) = ctx.getSharedPreferences("ajustes", Context.MODE_PRIVATE).getBoolean("escucha_continua", true)
+        fun setContinua(ctx: Context, si: Boolean) = ctx.getSharedPreferences("ajustes", Context.MODE_PRIVATE).edit().putBoolean("escucha_continua", si).apply()
         fun encender(ctx: Context) = ctx.startForegroundService(Intent(ctx, JarvisService::class.java))
         const val ACCION_DESPERTAR = "com.jarvis.asistente.DESPERTAR"
         const val ACCION_RECORDAR = "com.jarvis.asistente.RECORDAR"

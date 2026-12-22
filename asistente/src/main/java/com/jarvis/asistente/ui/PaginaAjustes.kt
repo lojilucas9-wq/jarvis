@@ -150,6 +150,11 @@ class PaginaAjustes(private val a: MainActivity) {
             pz.filaLista("Cómo funciona", "«Solo al hablar»: «Jarvis» lo oye el teléfono y la charla sigue por el auricular. «Siempre»: también «Jarvis» por el auricular, pero la música suena como una llamada mientras esté conectado.",
                 null, ultimo = true))
 
+        pz.grupo(col, "Escucha continua",
+            pz.filaLista("Sin repetir «Jarvis»", "Después del primer «Jarvis» sigue atento hasta que lo apague. Sin «Jarvis» solo hace órdenes claras; con música sonando vuelve a pedirlo. Gasta más batería.",
+                pz.Interruptor(com.jarvis.asistente.servicio.JarvisService.continua(a), "Escucha continua") { si ->
+                    com.jarvis.asistente.servicio.JarvisService.setContinua(a, si); a.refrescar() }, ultimo = true))
+
         pz.grupo(col, "Personalidad",
             pz.filaLista("Comentarios propios", "Madrugada, batería, cargador, buenos días con el clima y 2 h de pantalla · hasta ${com.jarvis.asistente.servicio.Comentarios.MAX_DIA} por día; nunca con no molestar",
                 pz.Interruptor(com.jarvis.asistente.servicio.Comentarios.activos(a), "Comentarios propios") { si ->
