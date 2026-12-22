@@ -21,7 +21,7 @@ object Ordenes {
         val bloqueado = ctx.getSystemService(KeyguardManager::class.java).isKeyguardLocked
         if (o is Orden.Desconocida && (Cerebro.disponible(ctx) || Gemini.activo(ctx))) o = Cerebro.pensar(ctx, texto, bloqueado)
         Registro.anotar(ctx, "Computadora", "Orden escrita desde la computadora: ${o.tipo}")
-        if (o.riesgo == Riesgo.ALTO || o is Orden.MandarAPc || o is Orden.Foto)
+        if (o.riesgo == Riesgo.ALTO || o is Orden.MandarAPc || o is Orden.Foto || o is Orden.Gestos || o is Orden.Computadora)
             return "Eso solo lo hago por voz, señor."
         if (o is Orden.Apagar || o is Orden.Despedida || o is Orden.Cancelar) return "A sus órdenes, señor."
         return Acciones.ejecutar(ctx, o).ifEmpty { "Hecho, señor." }

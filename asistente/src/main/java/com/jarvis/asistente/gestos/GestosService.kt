@@ -1,0 +1,260 @@
+package com.jarvis.asistente.gestos
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.ImageFormat
+import android.graphics.PixelFormat
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.Image
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.util.Size
+import android.widget.Toast
+import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
+import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
+import com.google.mediapipe.tasks.vision.core.RunningMode
+import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
+import com.jarvis.asistente.puente.Puente
+import com.jarvis.asistente.servicio.JarvisService
+import com.jarvis.asistente.util.Registro
+import java.io.ByteArrayOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executor
+
+/**
+ * Gestos de la mano (versión 2): la cámara de adelante mira la mano. Palma abierta → puño = «agarrar»
+ * lo que hay en pantalla; volver a abrir la mano = «soltarlo» en la computadora (por el puente Wi‑Fi).
+ * Se apaga solo a los 10 minutos o desde la notificación. Las imágenes no se guardan en el teléfono.
+ */
+class GestosService : Service() {
+    private val parte = "Gestos"
+    private val main = Handler(Looper.getMainLooper())
+    private var hilo: HandlerThread? = null
+    private var bg: Handler? = null
+    private var proyeccion: MediaProjection? = null
+    private var pantalla: VirtualDisplay? = null
+    private var lectorPantalla: ImageReader? = null
+    private var camara: CameraDevice? = null
+    private var sesion: CameraCaptureSession? = null
+    private var lectorCamara: ImageReader? = null
+    private var manos: HandLandmarker? = null
+    private var rotacion = 270
+    private val gesto = Gesto()
+    private var enMano: ByteArray? = null
+    private var procesando = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACCION_TERMINAR) { stopSelf(); return START_NOT_STICKY }
+        val codigo = intent?.getIntExtra(EXTRA_CODIGO, 0) ?: 0
+        val datos: Intent? = intent?.getParcelableExtra(EXTRA_DATOS, Intent::class.java)
+        if (activo || codigo != Activity.RESULT_OK || datos == null) { if (!activo) stopSelf(); return START_NOT_STICKY }
+        crearCanal()
+        try {
+            startForeground(NOTIF, notificacion("Muestre la palma y ciérrela para agarrar la pantalla"),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } catch (e: Exception) {
+            Registro.anotar(this, parte, "ERROR al encender: ${e.javaClass.simpleName}: ${e.message}"); stopSelf(); return START_NOT_STICKY
+        }
+        activo = true
+        hilo = HandlerThread("jarvis-gestos").also { it.start(); bg = Handler(it.looper) }
+        bg?.post {
+            try {
+                iniciarPantalla(codigo, datos)
+                manos = HandLandmarker.createFromOptions(this, HandLandmarker.HandLandmarkerOptions.builder()
+                    .setBaseOptions(BaseOptions.builder().setModelAssetPath("modelos_mano/hand_landmarker.task").setDelegate(Delegate.CPU).build())
+                    .setRunningMode(RunningMode.VIDEO).setNumHands(1)
+                    .setMinHandDetectionConfidence(0.5f).setMinTrackingConfidence(0.5f).build())
+                iniciarCamara()
+                Registro.anotar(this, parte, "Gestos ENCENDIDOS")
+            } catch (e: Throwable) {
+                Registro.anotar(this, parte, "ERROR al preparar: ${e.javaClass.simpleName}: ${e.message}")
+                main.post { Toast.makeText(this, "No se pudieron encender los gestos.", Toast.LENGTH_LONG).show(); stopSelf() }
+            }
+        }
+        main.postDelayed({ Registro.anotar(this, parte, "Gestos apagados solos (10 minutos)"); stopSelf() }, 10 * 60_000L)
+        return START_NOT_STICKY
+    }
+
+    // ------------------------------------------------------------ pantalla
+
+    private fun iniciarPantalla(codigo: Int, datos: Intent) {
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        val p = mpm.getMediaProjection(codigo, datos) ?: throw IllegalStateException("sin permiso de captura")
+        proyeccion = p
+        p.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() { main.post { stopSelf() } }
+        }, bg)
+        val m = resources.displayMetrics
+        // Media resolución: alcanza para verla en la PC y gasta menos.
+        val w = m.widthPixels / 2 * 2 / 2; val h = m.heightPixels / 2 * 2 / 2
+        lectorPantalla = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+        pantalla = p.createVirtualDisplay("jarvis-gestos", w, h, m.densityDpi / 2,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, lectorPantalla!!.surface, null, bg)
+    }
+
+    private fun capturarPantalla(): ByteArray? {
+        val img = lectorPantalla?.acquireLatestImage() ?: return null
+        img.use {
+            val pl = it.planes[0]
+            val anchoFila = pl.rowStride / pl.pixelStride
+            val b = Bitmap.createBitmap(anchoFila, it.height, Bitmap.Config.ARGB_8888)
+            b.copyPixelsFromBuffer(pl.buffer)
+            val recorte = Bitmap.createBitmap(b, 0, 0, it.width, it.height)
+            return ByteArrayOutputStream().also { o -> recorte.compress(Bitmap.CompressFormat.JPEG, 88, o) }.toByteArray()
+        }
+    }
+
+    // ------------------------------------------------------------ cámara
+
+    @SuppressLint("MissingPermission")
+    private fun iniciarCamara() {
+        val cm = getSystemService(CameraManager::class.java)
+        val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT }
+            ?: cm.cameraIdList.first()
+        val ch = cm.getCameraCharacteristics(id)
+        rotacion = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 270
+        val tam = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!.getOutputSizes(ImageFormat.YUV_420_888)
+            .filter { it.width <= 640 }.maxByOrNull { it.width * it.height } ?: Size(640, 480)
+        lectorCamara = ImageReader.newInstance(tam.width, tam.height, ImageFormat.YUV_420_888, 2).also { r ->
+            r.setOnImageAvailableListener({ rd ->
+                val img = rd.acquireLatestImage() ?: return@setOnImageAvailableListener
+                if (procesando) { img.close(); return@setOnImageAvailableListener }
+                procesando = true
+                try { analizar(img) } catch (e: Throwable) { } finally { img.close(); procesando = false }
+            }, bg)
+        }
+        cm.openCamera(id, object : CameraDevice.StateCallback() {
+            override fun onOpened(d: CameraDevice) {
+                camara = d
+                val sup = lectorCamara!!.surface
+                d.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, listOf(OutputConfiguration(sup)),
+                    Executor { bg?.post(it) }, object : CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(s: CameraCaptureSession) {
+                            sesion = s
+                            val req = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                                addTarget(sup)
+                                // ~10 cuadros por segundo alcanzan para los gestos y gastan menos batería.
+                                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(10, 15))
+                            }.build()
+                            try { s.setRepeatingRequest(req, null, bg) } catch (_: Exception) {}
+                        }
+                        override fun onConfigureFailed(s: CameraCaptureSession) { main.post { stopSelf() } }
+                    }))
+            }
+            override fun onDisconnected(d: CameraDevice) { d.close(); camara = null }
+            override fun onError(d: CameraDevice, error: Int) { d.close(); camara = null; Registro.anotar(this@GestosService, parte, "ERROR de cámara $error") }
+        }, bg)
+    }
+
+    private var ultimoCuadro = 0L
+
+    private fun analizar(img: Image) {
+        val ahora = System.currentTimeMillis()
+        if (ahora - ultimoCuadro < 90) return
+        ultimoCuadro = ahora
+        val bmp = Yuv.aBitmap(img)
+        val res = manos?.detectForVideo(BitmapImageBuilder(bmp).build(),
+            ImageProcessingOptions.builder().setRotationDegrees(rotacion).build(), ahora) ?: return
+        val puntos = res.landmarks().firstOrNull()?.map { floatArrayOf(it.x(), it.y()) }
+        when (gesto.paso(puntos, ahora)) {
+            Gesto.Evento.AGARRAR -> {
+                enMano = capturarPantalla()
+                if (enMano != null) { vibrar(40); refrescar("✊ Agarrado. Abra la mano para soltarlo en la computadora") }
+            }
+            Gesto.Evento.SOLTAR -> {
+                val datos = enMano ?: return
+                enMano = null
+                vibrar(80)
+                soltar(datos)
+            }
+            Gesto.Evento.VENCIDO -> { enMano = null; refrescar("Soltado sin enviar (pasaron 20 s)") }
+            null -> {}
+        }
+    }
+
+    private fun soltar(datos: ByteArray) {
+        if (Puente.emparejados(this) == 0) { main.post { Toast.makeText(this, "Primero empareje la computadora (Ajustes › Computadora).", Toast.LENGTH_LONG).show() }; return }
+        if (!Puente.encendido) Puente.encender(this)
+        val nombre = "Gesto_Tel_" + SimpleDateFormat("HHmmss", Locale.US).format(Date()) + ".jpg"
+        Puente.enviarBytes(this, nombre, datos)
+        Registro.anotar(this, parte, "Pantalla soltada en la computadora (${datos.size / 1024} KB)")
+        refrescar(if (Puente.pcConectada()) "✓ Soltado en la computadora" else "Listo: aparecerá cuando abra la página en la computadora")
+    }
+
+    private fun vibrar(ms: Long) = try {
+        getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+    } catch (_: Exception) {}
+
+    // ------------------------------------------------------------ notificación
+
+    private fun crearCanal() = getSystemService(NotificationManager::class.java).createNotificationChannel(
+        NotificationChannel(CANAL, "Gestos con la mano", NotificationManager.IMPORTANCE_LOW))
+
+    private fun notificacion(texto: String): Notification {
+        val terminar = PendingIntent.getService(this, 7, Intent(this, GestosService::class.java).setAction(ACCION_TERMINAR), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CANAL).setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setContentTitle("JARVIS · gestos activos").setContentText(texto).setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Terminar", terminar).build()).build()
+    }
+
+    private fun refrescar(texto: String) = getSystemService(NotificationManager::class.java).notify(NOTIF, notificacion(texto))
+
+    override fun onDestroy() {
+        activo = false
+        main.removeCallbacksAndMessages(null)
+        val h = bg
+        h?.post {
+            try { sesion?.close() } catch (_: Exception) {}
+            try { camara?.close() } catch (_: Exception) {}
+            try { lectorCamara?.close() } catch (_: Exception) {}
+            try { pantalla?.release() } catch (_: Exception) {}
+            try { lectorPantalla?.close() } catch (_: Exception) {}
+            try { proyeccion?.stop() } catch (_: Exception) {}
+            try { manos?.close() } catch (_: Exception) {}
+            hilo?.quitSafely()
+        }
+        Registro.anotar(this, parte, "Gestos apagados")
+        super.onDestroy()
+    }
+
+    companion object {
+        const val CANAL = "gestos"
+        const val NOTIF = 21
+        const val ACCION_TERMINAR = "com.jarvis.asistente.GESTOS_TERMINAR"
+        const val EXTRA_CODIGO = "codigo"
+        const val EXTRA_DATOS = "datos"
+        @Volatile var activo = false; private set
+
+        fun terminar(ctx: Context) { if (activo) ctx.startService(Intent(ctx, GestosService::class.java).setAction(ACCION_TERMINAR)) }
+    }
+}

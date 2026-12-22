@@ -81,6 +81,8 @@
       <button id="btnOrden">Enviar</button>
     </div>
     <div id="respuesta"></div>
+    <p class="chico" style="margin-top:14px"><button class="borde" id="btnGestos">✋ Gestos con la mano (abre la página segura)</button>
+      &nbsp;La primera vez el navegador avisa «conexión no privada»: toque <i>Avanzado › Continuar</i>. El certificado lo crea su propio teléfono.</p>
     <p class="chico">Llamadas, WhatsApp y fotos solo por voz. Con el teléfono bloqueado, JARVIS hace solo lo inofensivo.</p>
   </section>
 </main>
@@ -223,6 +225,7 @@ $("#btnOrden").onclick = async () => {
 };
 $("#orden").addEventListener("keydown", e => { if (e.key === "Enter") $("#btnOrden").click(); });
 
+$("#btnGestos").onclick = () => window.open(`https://${location.hostname}:8443/gestos/gestos.html#t=${token}`, "jarvis_gestos", "width=900,height=760");
 if (token) { mostrarApp(); escuchar(); } else mostrarEmparejar();
 </script>
 </body>

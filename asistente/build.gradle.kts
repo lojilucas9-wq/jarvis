@@ -69,4 +69,6 @@ dependencies {
     implementation(files("libs/sherpa-onnx.aar"))
     // Cerebro local: Gemma 4 E2B con LiteRT-LM (etapa 4)
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.1")
+    // Gestos con la mano (versión 2): detector de manos de MediaPipe; el modelo lo baja la compilación en CI.
+    implementation("com.google.mediapipe:tasks-vision:latest.release")
 }

@@ -35,6 +35,17 @@ jobs:
             https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-1.13.8.aar
           ls -la asistente/src/main/assets/oww asistente/libs
 
+      - name: Detector de manos (gestos) para el teléfono y para la página de la PC
+        run: |
+          mkdir -p asistente/src/main/assets/modelos_mano asistente/src/main/assets/gestos
+          curl -fsSL -o asistente/src/main/assets/modelos_mano/hand_landmarker.task \
+            https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task
+          t="$RUNNER_TEMP/tv"; mkdir -p "$t"
+          curl -fsSL https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-1.5.0.tgz | tar xz -C "$t"
+          cp "$t/package/vision_bundle.mjs" "$t/package/wasm/vision_wasm_internal.js" "$t/package/wasm/vision_wasm_internal.wasm" \
+            asistente/src/main/assets/gestos/
+          ls -la asistente/src/main/assets/modelos_mano asistente/src/main/assets/gestos
+
       - name: ONNX Runtime para el detector, renombrado para convivir con el de sherpa-onnx
         run: |
           pip install -q patchelf
@@ -71,6 +82,7 @@ jobs:
           JARVIS_FIRMA_CLAVE: ${{ secrets.JARVIS_FIRMA_CLAVE }}
         run: |
           chmod +x gradlew
+          ./gradlew --no-daemon :asistente:dependencies --configuration releaseRuntimeClasspath | grep -i mediapipe | head -5 || true
           ./gradlew --no-daemon :asistente:assembleRelease --stacktrace
           mkdir -p salida
           cp asistente/build/outputs/apk/release/*.apk "salida/jarvis-${GITHUB_RUN_NUMBER}.apk"

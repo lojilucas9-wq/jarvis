@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS · Gestos</title>
+<style>
+  :root { --fondo:#0B1A33; --nav:#071226; --tarjeta:rgba(19,38,70,.85); --oro:#E9B949; --brillo:#F5D27A; --texto:#F4EEDC; --sec:#A7B4CC; --coral:#FF8E72; --apagado:#5F6F8E; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:radial-gradient(1200px 600px at 50% -200px,#16305a,var(--fondo)); color:var(--texto); font:15px/1.45 "Segoe UI",Inter,system-ui,sans-serif; min-height:100vh; }
+  header { display:flex; align-items:center; gap:14px; padding:16px 24px; background:var(--nav); border-bottom:1px solid rgba(233,185,73,.25); }
+  h1 { margin:0; font-size:18px; letter-spacing:.18em; color:var(--oro); font-weight:600; }
+  #estado { margin-left:auto; font-size:13px; color:var(--sec); }
+  main { max-width:900px; margin:0 auto; padding:24px; display:grid; gap:18px; }
+  section { background:var(--tarjeta); border:1px solid rgba(167,180,204,.14); border-radius:16px; padding:20px; }
+  h2 { margin:0 0 10px; font-size:13px; letter-spacing:.14em; text-transform:uppercase; color:var(--sec); }
+  button { background:var(--oro); color:var(--fondo); border:0; border-radius:10px; padding:10px 18px; font:600 15px inherit; cursor:pointer; }
+  .fila { display:flex; gap:18px; align-items:center; flex-wrap:wrap; }
+  #camara { position:relative; width:320px; height:240px; border-radius:14px; overflow:hidden; background:#000; border:2px solid rgba(233,185,73,.3); transition:.2s; }
+  #camara.mano { border-color:var(--oro); box-shadow:0 0 30px rgba(233,185,73,.7); }
+  #camara video, #camara canvas { position:absolute; inset:0; width:100%; height:100%; transform:scaleX(-1); object-fit:cover; }
+  #gesto { font-size:22px; color:var(--brillo); min-height:1.4em; }
+  #enMano { max-width:260px; max-height:160px; border-radius:10px; border:2px solid var(--oro); display:none; box-shadow:0 0 24px rgba(233,185,73,.6); }
+  .chico { font-size:13px; color:var(--sec); }
+  #llegada { position:fixed; inset:0; background:rgba(7,18,38,.92); display:none; align-items:center; justify-content:center; flex-direction:column; gap:14px; z-index:9; }
+  #llegada img { max-width:86vw; max-height:78vh; border-radius:14px; border:2px solid var(--oro); box-shadow:0 0 50px rgba(233,185,73,.6); animation:entrar .5s ease-out; }
+  @keyframes entrar { from { transform:scale(.4) translateY(40vh); opacity:0; } }
+</style>
+</head>
+<body>
+<header><h1>JARVIS · GESTOS</h1><span id="estado">Listo para activar</span></header>
+<main>
+  <section>
+    <h2>Cómo funciona</h2>
+    <p>Muestre la <b>palma abierta</b> a la cámara y <b>ciérrela</b>: JARVIS "agarra" lo que hay en la pantalla de la computadora.
+       Después <b>abra la mano</b> otra vez: lo suelta y llega al teléfono (Descargas/JARVIS).</p>
+    <p class="chico">Al activar, el navegador pide permiso para la cámara y para compartir la pantalla: elija «Toda la pantalla».
+      Deje esta página abierta en su propia ventana (puede quedar detrás de otras). Lo que mande el teléfono con un gesto aparece aquí en grande.</p>
+    <button id="activar">Activar gestos</button>
+  </section>
+  <section>
+    <div class="fila">
+      <div id="camara"><video id="video" autoplay muted playsinline></video><canvas id="dibujo"></canvas></div>
+      <div>
+        <div id="gesto"></div>
+        <img id="enMano" alt="">
+        <p class="chico" id="ayuda"></p>
+      </div>
+    </div>
+  </section>
+</main>
+<div id="llegada"><img id="imgLlegada" alt=""><div class="chico">Desde el teléfono · clic para cerrar · la página principal de JARVIS también la descarga</div></div>
+<video id="pantalla" muted playsinline style="display:none"></video>
+
+<script type="module">
+import { FilesetResolver, HandLandmarker } from "/gestos/vision_bundle.mjs";
+const $ = s => document.querySelector(s);
+const h = new URLSearchParams(location.hash.slice(1));
+if (h.get("t")) { localStorage.setItem("jarvis_token", h.get("t")); history.replaceState(null, "", location.pathname); }
+const token = localStorage.getItem("jarvis_token") || "";
+if (!token) { $("#estado").textContent = "Abra esta página desde la página principal de JARVIS (botón «Gestos»)."; $("#activar").disabled = true; }
+
+let manos, pantalla, estado = "libre", ultimaAbierta = 0, abiertaSeguidas = 0, enMano = null, desde = 0;
+
+function dedos(l) {
+  // Un dedo está extendido si la punta queda más lejos de la muñeca que la articulación del medio.
+  const d = (a, b) => Math.hypot(l[a].x - l[b].x, l[a].y - l[b].y);
+  let n = 0;
+  for (const [punta, medio] of [[8, 6], [12, 10], [16, 14], [20, 18]]) if (d(punta, 0) > d(medio, 0) * 1.12) n++;
+  if (d(4, 17) > d(3, 17) * 1.1) n++; // pulgar
+  return n;
+}
+
+function capturarPantalla() {
+  const v = $("#pantalla");
+  const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext("2d").drawImage(v, 0, 0);
+  return new Promise(r => c.toBlob(r, "image/jpeg", 0.9));
+}
+
+async function soltar(blob) {
+  $("#gesto").textContent = "Enviando al teléfono…";
+  const nombre = "Gesto_PC_" + new Date().toTimeString().slice(0, 8).replace(/:/g, "") + ".jpg";
+  try {
+    const r = await fetch("/api/subir?nombre=" + encodeURIComponent(nombre), { method: "POST", headers: { "X-Jarvis": token }, body: blob });
+    $("#gesto").textContent = r.ok ? "✓ Soltado en el teléfono" : "No se pudo enviar";
+  } catch (e) { $("#gesto").textContent = "No se pudo enviar"; }
+  setTimeout(() => { if (estado === "libre") $("#gesto").textContent = ""; }, 2500);
+}
+
+async function cuadro() {
+  const v = $("#video");
+  if (!manos || v.readyState < 2) return;
+  const r = manos.detectForVideo(v, performance.now());
+  const cv = $("#dibujo"); cv.width = v.videoWidth; cv.height = v.videoHeight;
+  const g = cv.getContext("2d"); g.clearRect(0, 0, cv.width, cv.height);
+  const l = r.landmarks && r.landmarks[0];
+  $("#camara").classList.toggle("mano", !!l);
+  if (!l) { abiertaSeguidas = 0; return; }
+  g.fillStyle = "#E9B949";
+  for (const p of l) { g.beginPath(); g.arc(p.x * cv.width, p.y * cv.height, 4, 0, 7); g.fill(); }
+  const n = dedos(l), ahora = performance.now();
+  const abierta = n >= 4, puno = n <= 1;
+  abiertaSeguidas = abierta ? abiertaSeguidas + 1 : 0;
+  if (estado === "libre") {
+    if (abierta) { ultimaAbierta = ahora; $("#gesto").textContent = "✋ Mano abierta: ciérrela para agarrar"; }
+    else if (puno && ahora - ultimaAbierta < 900) {
+      estado = "agarrando";
+      const blob = await capturarPantalla();
+      enMano = { blob, desde: ahora };
+      $("#enMano").src = URL.createObjectURL(blob); $("#enMano").style.display = "block";
+      $("#gesto").textContent = "✊ Agarrado. Abra la mano para soltarlo en el teléfono";
+      estado = "sosteniendo";
+    }
+  } else if (estado === "sosteniendo") {
+    if (abiertaSeguidas >= 3) {
+      estado = "libre"; $("#enMano").style.display = "none";
+      const b = enMano.blob; enMano = null; ultimaAbierta = 0; soltar(b);
+    } else if (ahora - enMano.desde > 20000) {
+      estado = "libre"; enMano = null; $("#enMano").style.display = "none"; $("#gesto").textContent = "Soltado sin enviar (pasaron 20 s)";
+    }
+  }
+}
+
+// Un "reloj" en un worker sigue andando aunque la pestaña quede detrás de otras ventanas.
+const reloj = new Worker(URL.createObjectURL(new Blob(["setInterval(() => postMessage(0), 90)"], { type: "text/javascript" })));
+let ocupado = false;
+reloj.onmessage = async () => { if (ocupado) return; ocupado = true; try { await cuadro(); } catch (e) {} ocupado = false; };
+
+$("#activar").onclick = async () => {
+  try {
+    $("#estado").textContent = "Pidiendo permisos…";
+    $("#video").srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+    pantalla = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    $("#pantalla").srcObject = pantalla; await $("#pantalla").play();
+    $("#estado").textContent = "Cargando el detector de manos…";
+    const archivos = await FilesetResolver.forVisionTasks("/gestos");
+    manos = await HandLandmarker.createFromOptions(archivos, {
+      baseOptions: { modelAssetPath: "/gestos/hand_landmarker.task", delegate: "GPU" }, runningMode: "VIDEO", numHands: 1 });
+    $("#estado").textContent = "● Gestos activos"; $("#activar").textContent = "Activo"; $("#activar").disabled = true;
+    $("#ayuda").textContent = "Pruebe: palma abierta → puño (agarrar) → palma abierta (soltar).";
+    pantalla.getVideoTracks()[0].onended = () => { $("#estado").textContent = "Dejó de compartir la pantalla: recargue para volver a activar."; manos = null; };
+  } catch (e) {
+    $("#estado").textContent = "No se pudo activar: " + (e.message || e);
+  }
+};
+
+// Lo que el teléfono suelta con un gesto aparece en grande.
+async function escuchar() {
+  while (token) {
+    try {
+      const r = await fetch("/api/eventos?desde=" + desde, { headers: { "X-Jarvis": token } });
+      if (r.status === 401) { $("#estado").textContent = "Esta computadora ya no está emparejada."; return; }
+      const j = await r.json();
+      if (desde > 0) for (const it of j.items) if (it.tipo === "archivo" && (it.nombre || "").startsWith("Gesto_")) mostrar(it);
+      desde = j.ultimo;
+    } catch (e) { await new Promise(r => setTimeout(r, 4000)); }
+  }
+}
+async function mostrar(it) {
+  const r = await fetch("/api/archivo/" + it.id, { headers: { "X-Jarvis": token } });
+  if (!r.ok) return;
+  const url = URL.createObjectURL(await r.blob());
+  $("#imgLlegada").src = url; $("#llegada").style.display = "flex";
+}
+$("#llegada").onclick = () => $("#llegada").style.display = "none";
+escuchar();
+</script>
+</body>
+</html>

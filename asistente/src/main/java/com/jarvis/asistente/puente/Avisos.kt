@@ -35,6 +35,14 @@ object Avisos {
                 b.setContentTitle("Archivo desde la computadora").setContentText("Guardado en Descargas/JARVIS. Toque para abrirlo.").setContentIntent(ver)
                 JarvisService.decir(ctx, "Señor, le llegó un archivo desde la computadora.")
             }
+            "gesto" -> {
+                // Lo que se soltó con la mano en la PC se abre directamente en pantalla.
+                try {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(detalle))
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: Exception) {}
+                b.setContentTitle("Captura de la computadora").setContentText("Llegó con un gesto. Guardada en Descargas/JARVIS.")
+            }
             "texto" -> {
                 b.setContentTitle("Texto desde la computadora").setContentText(detalle).setStyle(Notification.BigTextStyle().bigText(detalle))
                 // Se copia también al portapapeles, para pegarlo donde quiera.

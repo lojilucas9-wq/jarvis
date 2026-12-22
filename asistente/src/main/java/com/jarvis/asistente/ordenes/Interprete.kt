@@ -68,6 +68,8 @@ sealed class Orden(val riesgo: Riesgo, val tipo: String) {
     class MandarAPc(val que: String, val texto: String?) : Orden(Riesgo.MEDIO, "mandar a la computadora")
     /** Encender o apagar la conexión con la computadora. */
     class Computadora(val encender: Boolean) : Orden(Riesgo.MEDIO, "conexión computadora")
+    /** Gestos con la mano (cámara de adelante + captura de pantalla → computadora). */
+    class Gestos(val encender: Boolean) : Orden(Riesgo.MEDIO, "gestos")
     /** Respuesta de conversación libre de Gemma (no hace nada en el teléfono). */
     class Charla(val respuesta: String) : Orden(Riesgo.BAJO, "charla")
     object Desconocida : Orden(Riesgo.BAJO, "desconocida")
@@ -123,6 +125,10 @@ object Interprete {
     fun interpretar(texto: String): Orden {
         val t = normalizar(texto)
         fun tiene(vararg p: String) = p.any { Regex("\\b$it\\b").containsMatchIn(t) }
+
+        if (Regex("^(?:jarvis )?(?:activa|activar|prende|encende|inicia|empeza|abri)?(?: el| los)? ?(?:modo gestos?|gestos?(?: con la mano)?|modo iron man|control con la mano)$").containsMatchIn(t)
+            && Regex("\\bgestos?\\b|iron man|con la mano").containsMatchIn(t) && !Regex("\\b(?:desactiva|apaga|termina|cerra|saca|quita)\\b").containsMatchIn(t)) return Orden.Gestos(true)
+        if (Regex("^(?:jarvis )?(?:desactiva|desactivar|apaga|apagar|termina|terminar|cerra|cerrar|saca|quita|basta de)(?: el| los)? (?:modo gestos?|gestos?|modo iron man)$").containsMatchIn(t)) return Orden.Gestos(false)
 
         // Computadora (antes que imágenes y WhatsApp: «mandá la última foto a la compu»).
         computadora(texto, t)?.let { return it }

@@ -104,7 +104,8 @@ object Frases {
             "No tengo nada anotado sobre eso, señor.", "No encuentro ninguna captura de pantalla, señor.", "No encuentro ninguna foto, señor.",
             "Auriculares conectados, señor. Lo escucho por aquí.", "Conexión con la computadora cerrada, señor.",
             "Señor, le llegó un archivo desde la computadora.", "Señor, le llegó un texto desde la computadora.",
-            "Listo, señor. Le llegará cuando abra la página en la computadora.")).distinct()
+            "Listo, señor. Le llegará cuando abra la página en la computadora.",
+            "Gestos apagados, señor.", "Acepte el aviso de captura, señor, y muéstreme la mano.")).distinct()
 
     val SALUDOS_DEL_MOMENTO = listOf("Buenos días, señor.", "Buenas tardes, señor.", "Buenas noches, señor.")
 }

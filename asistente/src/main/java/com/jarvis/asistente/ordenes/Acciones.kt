@@ -219,6 +219,14 @@ object Acciones {
             }
         } else { com.jarvis.asistente.puente.Puente.apagar(); "Conexión con la computadora cerrada, señor." }
         is Orden.MandarAPc -> mandarAPc(ctx, o)
+        is Orden.Gestos -> if (!o.encender) { com.jarvis.asistente.gestos.GestosService.terminar(ctx); "Gestos apagados, señor." }
+            else if (!puedeAbrir(ctx)) SIN_PERMISO
+            else if (com.jarvis.asistente.puente.Puente.emparejados(ctx) == 0) "Primero empareje la computadora, señor: Ajustes, Computadora."
+            else {
+                if (!com.jarvis.asistente.puente.Puente.encendido) com.jarvis.asistente.puente.Puente.encender(ctx)
+                ctx.startActivity(Intent(ctx, com.jarvis.asistente.gestos.GestosActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                "Acepte el aviso de captura, señor, y muéstreme la mano."
+            }
         Orden.QueRecuerdas -> {
             val d = Memoria.datos(ctx)
             if (d.isEmpty()) "Todavía no me pidió recordar nada, señor."

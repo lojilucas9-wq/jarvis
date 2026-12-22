@@ -34,6 +34,8 @@ import kotlin.concurrent.thread
  */
 object Puente {
     const val PUERTO = 8080
+    /** Página segura (https, certificado propio del teléfono): la necesitan la cámara web y la captura de pantalla de la PC. */
+    const val PUERTO_SEGURO = 8443
     private const val PARTE = "Computadora"
     private const val MAX_SUBIDA = 500L * 1024 * 1024
     private val azar = SecureRandom()
@@ -45,6 +47,7 @@ object Puente {
     private var codigoHasta = 0L
     private var intentos = 0
     private var servidor: ServerSocket? = null
+    private var servidorSeguro: ServerSocket? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private lateinit var app: Context
 
@@ -64,6 +67,7 @@ object Puente {
 
     /** Dirección para escribir en el navegador de la PC, o null sin Wi‑Fi. */
     fun direccion(ctx: Context): String? = ipLocal(ctx)?.let { "http://$it:$PUERTO" }
+    fun direccionSegura(ctx: Context): String? = ipLocal(ctx)?.let { "https://$it:$PUERTO_SEGURO" }
 
     private fun ipLocal(ctx: Context): String? {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
@@ -94,22 +98,29 @@ object Puente {
         nuevoCodigo()
         wifiLock = app.getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "jarvis:puente").apply { setReferenceCounted(false); acquire() }
-        thread(name = "jarvis-puente") {
-            while (encendido) {
-                val c = try { s.accept() } catch (_: Exception) { break }
-                thread(name = "jarvis-puente-cliente") { atender(c) }
-            }
+        aceptar(s)
+        servidorSeguro = try { Tls.servidor(app, PUERTO_SEGURO) } catch (e: Exception) {
+            Registro.anotar(app, PARTE, "Página segura no disponible: ${e.javaClass.simpleName}: ${e.message}"); null
         }
+        servidorSeguro?.let { aceptar(it) }
         Registro.anotar(app, PARTE, "Conexión con la computadora ENCENDIDA (puerto $PUERTO)")
         alCambiar?.invoke()
         return true
+    }
+
+    private fun aceptar(s: ServerSocket) = thread(name = "jarvis-puente-${s.localPort}") {
+        while (encendido) {
+            val c = try { s.accept() } catch (_: Exception) { break }
+            thread(name = "jarvis-puente-cliente") { atender(c) }
+        }
     }
 
     fun apagar() {
         if (!encendido) return
         encendido = false
         try { servidor?.close() } catch (_: Exception) {}
-        servidor = null
+        try { servidorSeguro?.close() } catch (_: Exception) {}
+        servidor = null; servidorSeguro = null
         try { wifiLock?.release() } catch (_: Exception) {}
         wifiLock = null
         synchronized(lock) { lock.notifyAll() }
@@ -129,6 +140,12 @@ object Puente {
         val n = ctx.contentResolver.openInputStream(uri)?.use { i -> f.outputStream().use { i.copyTo(it) } } ?: return false
         agregar("archivo", null, nom, f, n)
         return true
+    }
+
+    fun enviarBytes(ctx: Context, nombre: String, datos: ByteArray) {
+        val dir = File(ctx.cacheDir, "puente").apply { mkdirs() }
+        val f = File(dir, "${System.nanoTime()}_$nombre").apply { writeBytes(datos) }
+        agregar("archivo", null, nombre, f, datos.size.toLong())
     }
 
     private fun nombreDe(ctx: Context, uri: Uri): String? = try {
@@ -229,6 +246,7 @@ object Puente {
                 val html = app.assets.open("puente/index.html").use { it.readBytes() }
                 enviar(o, 200, "text/html; charset=utf-8", html)
             }
+            p.metodo == "GET" && p.ruta.startsWith("/gestos/") -> estatico(p.ruta.removePrefix("/gestos/"), o)
             p.metodo == "POST" && p.ruta == "/api/emparejar" -> emparejar(p, o)
             !p.ruta.startsWith("/api/") -> enviar(o, 404, "text/plain", "No existe".toByteArray())
             !autorizado(p) -> json(o, JSONObject().put("error", "sin emparejar"), 401)
@@ -266,6 +284,24 @@ object Puente {
                 }
             }
         }
+    }
+
+    /** Archivos de la página de gestos (librería de manos y su modelo), desde los assets de la app. */
+    private fun estatico(nombre: String, o: OutputStream) {
+        if (!Regex("^[A-Za-z0-9_.-]+$").matches(nombre)) return enviar(o, 404, "text/plain", "No existe".toByteArray())
+        val ruta = if (nombre.endsWith(".task")) "modelos_mano/$nombre" else "gestos/$nombre"
+        val tipo = when {
+            nombre.endsWith(".html") -> "text/html; charset=utf-8"
+            nombre.endsWith(".js") || nombre.endsWith(".mjs") -> "text/javascript; charset=utf-8"
+            nombre.endsWith(".wasm") -> "application/wasm"
+            else -> "application/octet-stream"
+        }
+        val datos = try { app.assets.open(ruta).use { it.readBytes() } } catch (_: Exception) { return enviar(o, 404, "text/plain", "No existe".toByteArray()) }
+        // La librería y el modelo no cambian entre versiones de la app: se pueden guardar en el navegador.
+        o.write(("HTTP/1.1 200 OK\r\nContent-Type: $tipo\r\nContent-Length: ${datos.size}\r\n" +
+            (if (nombre.endsWith(".html")) "Cache-Control: no-store\r\n" else "Cache-Control: max-age=86400\r\n") +
+            "Connection: close\r\n\r\n").toByteArray())
+        o.write(datos); o.flush()
     }
 
     private fun emparejar(p: Pedido, o: OutputStream) {
@@ -351,7 +387,7 @@ object Puente {
             return json(o, JSONObject().put("error", "falló la subida"), 500)
         }
         Registro.anotar(app, PARTE, "Archivo recibido de la computadora (${n / 1024} KB) en Descargas/JARVIS")
-        main.post { alRecibir?.invoke("archivo", uri.toString()) }
+        main.post { alRecibir?.invoke(if (nombre.startsWith("Gesto_")) "gesto" else "archivo", uri.toString()) }
         json(o, JSONObject().put("ok", true))
     }
 }
