@@ -19,7 +19,7 @@ sealed class Paso {
  */
 class Borrador(inicial: List<Parrafo> = emptyList(), var nombre: String? = null) {
     private var parrafos = inicial.toMutableList()
-    private val anteriores = ArrayDeque<List<Parrafo>>()
+    private val anteriores = ArrayDeque<Pair<List<Parrafo>, Boolean>>()
     /** La próxima frase empieza un párrafo nuevo. */
     private var parrafoNuevo = inicial.isNotEmpty()
     /** Nivel de título que espera texto («título» dicho solo). */
@@ -32,7 +32,7 @@ class Borrador(inicial: List<Parrafo> = emptyList(), var nombre: String? = null)
     fun reemplazar(l: List<Parrafo>) { recordar(); parrafos = l.toMutableList(); parrafoNuevo = false }
 
     private fun recordar() {
-        anteriores.addLast(parrafos.toList())
+        anteriores.addLast(parrafos.toList() to parrafoNuevo)
         if (anteriores.size > 100) anteriores.removeFirst()
     }
 
@@ -46,7 +46,7 @@ class Borrador(inicial: List<Parrafo> = emptyList(), var nombre: String? = null)
             es("(?:borra|saca|quita|elimina|tacha)(?:me)? (?:lo ultimo|eso|la ultima (?:frase|parte|oracion)|lo ultimo que dije)|deshace(?:r|lo)?|volve atras|no eso no") -> {
                 esperaTitulo = 0
                 val antes = anteriores.removeLastOrNull() ?: return Paso.Decir("No hay nada para borrar, señor.")
-                parrafos = antes.toMutableList(); parrafoNuevo = false
+                parrafos = antes.first.toMutableList(); parrafoNuevo = antes.second
                 val ultimo = parrafos.lastOrNull { it.texto.isNotBlank() }?.texto
                 return Paso.Decir(if (ultimo == null) "Borrado. La hoja quedó en blanco." else "Borrado. Quedó en: ${finDe(ultimo)}")
             }
@@ -55,7 +55,7 @@ class Borrador(inicial: List<Parrafo> = emptyList(), var nombre: String? = null)
                 recordar(); parrafos.clear(); parrafoNuevo = false; esperaTitulo = 0
                 return Paso.Decir("Borré todo, señor. Diga deshacer si lo quiere de vuelta.")
             }
-            es("(?:lee|leeme|leelo|leemelo)(?: (?:todo|lo que va|lo que llevo|lo que escribiste|lo que tengo|el texto|el documento))*|que llevo escrito|como va|como quedo") ->
+            es("(?:lee|leeme|leelo|leemelo)(?: (?:todo|lo que va|lo que llev(?:o|amos|as)(?: escrito)?|lo que hay|lo que escribiste|lo que tengo|el texto|el documento))*|que llevo escrito|como va|como quedo") ->
                 return if (vacio) Paso.Decir("Todavía no hay nada escrito, señor.") else Paso.LeerTexto(texto())
             es("(?:lee|leeme) (?:lo ultimo|el ultimo parrafo|la ultima parte)") ->
                 return if (vacio) Paso.Decir("Todavía no hay nada escrito, señor.") else Paso.LeerTexto(lista().last().texto)

@@ -159,6 +159,7 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <activity android:name=".ui.RegistrarVozActivity" android:exported="false" android:screenOrientation="portrait" android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity android:name=".ui.MiVozActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <!-- Pantalla de alarma: aparece encima del bloqueo y enciende la pantalla. -->

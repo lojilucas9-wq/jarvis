@@ -7,7 +7,7 @@ package com.jarvis.asistente.util
  */
 object Resumen {
     private class Dia {
-        var detecciones = 0; var ordenes = 0; var silencios = 0; var sinTexto = 0
+        var detecciones = 0; var ordenes = 0; var silencios = 0; var ajenas = 0; var sinTexto = 0
         var desconocidas = 0; var hechas = 0; var rechazadas = 0
         var gemma = 0; var gemini = 0; var geminiFallo = 0
         var alarmas = 0; var recordatorios = 0
@@ -32,6 +32,7 @@ object Resumen {
                 "«Jarvis» detectado" in txt -> d.detecciones++
                 txt.startsWith("Orden escuchada") -> d.ordenes++
                 txt.startsWith("Silencio después del saludo") -> d.silencios++
+                txt.startsWith("Voz: ajena") || txt.startsWith("Voz de la orden: ajena") -> d.ajenas++
                 txt.startsWith("Reconocedor sin texto") -> d.sinTexto++
                 txt.startsWith("desconocida:") -> d.desconocidas++
                 txt.contains(": hecha") -> d.hechas++
@@ -46,7 +47,7 @@ object Resumen {
                 txt.startsWith("Se cerró sin que la apagaran") || parte == "Vigía" -> d.cortesSistema++
                 txt.startsWith("Sigue encendida") -> d.horasEscucha++
             }
-            if (parte == "CIERRE") { d.cierres++; d.ejemplosError += txt.take(90) }
+            if (parte == "CIERRE") { d.cierres++; d.ejemplosError += txt.take(220) }
             else if ("ERROR" in txt) { d.errores++; d.ejemplosError += "[$parte] ${txt.take(80)}" }
             // Batería: se mide la bajada entre dos lecturas seguidas sin cargador.
             bateria.find(txt)?.let { b ->
@@ -66,6 +67,7 @@ object Resumen {
             sb.append("\n").append(fecha).append('\n')
             sb.append("· «Jarvis»: ${d.detecciones} veces; ${d.silencios} sin orden después (posibles falsas alarmas)\n")
             sb.append("· Órdenes oídas: ${d.ordenes}; hechas: ${d.hechas}; sin entender: ${d.desconocidas}; rechazadas: ${d.rechazadas}\n")
+            if (d.ajenas > 0) sb.append("· Voces ajenas: ${d.ajenas}\n")
             if (d.gemma + d.gemini + d.geminiFallo > 0)
                 sb.append("· Cerebro: Gemma ${d.gemma}, Gemini ${d.gemini}${if (d.geminiFallo > 0) " (Gemini falló ${d.geminiFallo})" else ""}\n")
             if (d.alarmas + d.recordatorios > 0) sb.append("· Alarmas sonadas: ${d.alarmas}; recordatorios: ${d.recordatorios}\n")

@@ -23,15 +23,19 @@ object InterpreteCelular {
             val titulo = m.groupValues[1].ifEmpty { null }?.let { cola(o, it) }
             return OrdenCelular.Dictar(titulo)
         }
+        // «necesito escribir una carta para mi jefe»: el nombre del archivo sale de ahí.
+        Regex("(?:(?:necesito|quiero|vamos a|ayudame a|tengo que) (?:escribir|redactar|dictar(?:te)?|hacer)|escribi|escribime|redacta|redactame|hace|haceme) una? ((?:$ESCRITOS)(?: .+)?)").en(t)?.let {
+            return OrdenCelular.Dictar(cola(o, it.groupValues[1]).replaceFirstChar { c -> c.uppercase() }) }
         if (Regex("(?:documento nuevo|nuevo documento|quiero (?:dictar|dictarte|escribir)(?: (?:algo|un texto|una carta|un documento|en word))?|(?:te voy a|voy a) dictar(?:te)?(?: algo| un documento)?|" +
                 "toma dictado|escribi lo que (?:te )?(?:digo|dicto)|$ABRIR (?:el )?word y (?:escribi|te dicto|quiero escribir).*)").matches(t)) return OrdenCelular.Dictar(null)
         Regex("(?:segui|seguir|sigue|continua|continuar|sigamos|retoma|agrega(?:le)?(?: algo)?)(?: (?:con|a|escribiendo|en))* (?:el|al|mi|ese) (?:ultimo )?$DOC(?: (?:de ayer|de hoy|de antes|anterior))?(?: (?:de|sobre|llamado) (.+))?").en(t)?.let {
             return OrdenCelular.SeguirDocumento(it.groupValues[1].ifEmpty { null }) }
-        Regex("(?:$ABRIR|mostrame|muestrame) (?:el|mi) (?:ultimo )?(?:documento|escrito)(?: (?:de ayer|de hoy|anterior))?(?: (?:de|sobre|llamado) (.+))?").en(t)?.let {
+        Regex("(?:$ABRIR|mostrame|muestrame) (?:el|mi) (?:ultimo )?(?:documento|escrito)(?: (?:de ayer|de hoy|anterior))?(?: (?:(?:de|sobre|llamado|que se llama) )?(.+))?").en(t)?.let {
             return OrdenCelular.AbrirDocumento(it.groupValues[1].ifEmpty { null }) }
         if (Regex("(?:que|cuales|cuantos) (?:son mis )?documentos(?: (?:tengo|hay|hice|guarde))*|mis documentos").matches(t)) return OrdenCelular.ListarDocumentos
         return null
     }
+    private const val ESCRITOS = "carta|informe|ensayo|monografia|cuento|solicitud|trabajo practico|curriculum|discurso|poema|contrato|presupuesto|acta"
     private const val ABRI_CREA = "abri|abre|abrir|abrime|abreme|abra|crea|creame|crear|empeza|empezar|empecemos|hace|haceme|hagamos|arma|armame|escribi|escribime|escribamos|necesito|quiero escribir|quiero hacer|vamos a escribir"
 
     private fun rutinas(o: String, t: String): Orden? {
@@ -63,7 +67,7 @@ object InterpreteCelular {
         return null
     }
 
-    private const val ESTO = "(?:(?:lo que (?:hay|dice|esta|estoy viendo)(?: (?:en )?(?:la )?pantalla)?|(?:en )?(?:la|esta|mi) pantalla|esto|est[ea] (?:pagina|articulo|nota|mensaje|texto|noticia|mail|correo|publicacion|conversacion|chat)|(?:la|el) (?:pagina|articulo|noticia|conversacion|chat)))"
+    private const val ESTO = "(?:(?:lo que (?:hay|dice|esta|estoy viendo)(?: (?:en )?(?:la )?pantalla)?|(?:en )?(?:la|esta|mi) pantalla|esto|aca|aqui|est[ea] (?:pagina|articulo|nota|mensaje|texto|noticia|mail|correo|publicacion|conversacion|chat)|(?:la|el) (?:pagina|articulo|noticia|conversacion|chat)))"
 
     private fun pantalla(t: String): Orden? {
         if (Regex("(?:lee|leeme|leer|decime que dice|que dice|que hay)(?: en)? $ESTO(?: en voz alta)?").matches(t)) return OrdenCelular.Pantalla("leer")
@@ -163,7 +167,7 @@ object InterpreteCelular {
 
     private fun agenda(o: String, t: String): Orden? {
         val cuando = "(?:(?:para )?(?:hoy|manana|pasado manana|(?:el )?(?:$DIAS)|el (?:dia )?\\d{1,2}(?: de [a-z]+)?))"
-        if (Regex("(?:que (?:tengo|hay)|tengo algo|que citas tengo|que eventos tengo|como viene)(?: (?:agendado|anotado|en (?:la|mi) agenda|en (?:el|mi) calendario))?(?: $cuando)?").matches(t) &&
+        if (Regex("(?:que (?:tengo|hay)|tengo algo|que citas tengo|que eventos tengo|como viene)(?: (?:agendado|anotado|en (?:la|mi) agenda|en (?:el|mi) calendario))?(?: $cuando)?(?: en (?:la|mi|el) (?:agenda|calendario))?").matches(t) &&
             (Regex("agenda|calendario|citas|eventos|tengo algo").containsMatchIn(t) || dia(t) != null)) return OrdenCelular.LeerAgenda(dia(t) ?: 0)
         if (Regex("(?:lee|leeme|decime|mostrame|como viene)? ?(?:mi|la) (?:agenda|calendario)(?: (?:de|del|para))?(?: $cuando)?").matches(t)) return OrdenCelular.LeerAgenda(dia(t) ?: 0)
         val m = Regex("(?:agend[aá](?:me)?|(?:anot[aá](?:me)?|pon[eé](?:me)?|agreg[aá](?:me)?|cre[aá](?:me)?)\\s+(?:(?:en|a)\\s+(?:la|mi)\\s+agenda|(?:en\\s+el|al|en\\s+mi)\\s+calendario|un\\s+evento|una\\s+cita))[,:]?\\s+(.+)", I).matchEntire(o) ?: return null
