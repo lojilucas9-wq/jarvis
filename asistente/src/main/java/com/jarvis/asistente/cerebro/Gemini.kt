@@ -94,6 +94,33 @@ object Gemini {
         throw ultimoError ?: IOException("sin respuesta a tiempo")
     }
 
+    /** Texto libre, sin historial ni formato JSON (corregir un dictado, resumir la pantalla). */
+    fun redactar(ctx: Context, instruccion: String, texto: String, plazoMs: Long = 20_000): String {
+        val clave = Claves.leer(ctx, CLAVE) ?: throw IOException("sin clave")
+        val cuerpo = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruccion))))
+            .put("contents", JSONArray().put(turno("user", texto)))
+            .put("generationConfig", JSONObject().put("temperature", 0.2)).toString()
+        val limite = System.currentTimeMillis() + plazoMs
+        var error: IOException = IOException("sin respuesta a tiempo")
+        for (modelo in MODELOS) {
+            if (modelo in inexistentes) continue
+            val queda = limite - System.currentTimeMillis()
+            if (queda < 1_500) break
+            try {
+                val partes = JSONObject(post("https://generativelanguage.googleapis.com/v1beta/models/$modelo:generateContent", clave, cuerpo, queda.toInt()))
+                    .optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: throw IOException("respuesta vacía")
+                return (0 until partes.length()).map { partes.getJSONObject(it) }.filter { !it.optBoolean("thought") }
+                    .joinToString("") { it.optString("text") }.trim().ifEmpty { throw IOException("respuesta vacía") }
+            } catch (e: Codigo) {
+                error = e
+                if (e.codigo == 404) inexistentes += modelo
+                if (e.codigo != 404 && e.codigo != 429 && e.codigo != 503) throw e
+            }
+        }
+        throw error
+    }
+
     class Codigo(val codigo: Int) : IOException("HTTP $codigo")
 
     private fun turno(rol: String, texto: String) =

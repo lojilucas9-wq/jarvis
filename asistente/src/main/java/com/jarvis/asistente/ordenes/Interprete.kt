@@ -44,7 +44,7 @@ sealed class Orden(val riesgo: Riesgo, val tipo: String) {
     /** que == null: olvidar todo. */
     class Olvidar(val que: String?) : Orden(Riesgo.MEDIO, "olvidar")
     /** Riesgo alto (etapa 5): JARVIS repite a quién y espera el «sí» antes de hacerlo. */
-    class Llamar(val nombre: String) : Orden(Riesgo.ALTO, "llamar")
+    class Llamar(val nombre: String, val altavoz: Boolean = false) : Orden(Riesgo.ALTO, "llamar")
     /** Prepara el mensaje en WhatsApp; el señor es quien toca Enviar. mensaje == null: solo abre el chat. */
     class WhatsApp(val nombre: String, val mensaje: String?) : Orden(Riesgo.ALTO, "whatsapp")
     /** Teclas multimedia: accion = siguiente, anterior, pausa o seguir. Se hace sin decir nada. */
@@ -97,7 +97,7 @@ object Interprete {
     )
 
     /** Número escrito con cifras o con palabras al comienzo de [s]. */
-    private fun numero(s: String): Int? {
+    internal fun numero(s: String): Int? {
         Regex("^(\\d+)").find(s)?.let { return it.groupValues[1].toIntOrNull() }
         return NUMEROS.entries.sortedByDescending { it.key.length }.firstOrNull { s.startsWith(it.key + " ") || s == it.key }?.value
     }
@@ -130,6 +130,9 @@ object Interprete {
         if (Regex("^(?:jarvis )?(?:activa|activar|prende|encende|inicia|empeza|abri)?(?: el| los)? ?(?:modo gestos?|gestos?(?: con la mano)?|modo iron man|control con la mano)$").containsMatchIn(t)
             && Regex("\\bgestos?\\b|iron man|con la mano").containsMatchIn(t) && !Regex("\\b(?:desactiva|apaga|termina|cerra|saca|quita)\\b").containsMatchIn(t)) return Orden.Gestos(true)
         if (Regex("^(?:jarvis )?(?:desactiva|desactivar|apaga|apagar|termina|terminar|cerra|cerrar|saca|quita|basta de)(?: el| los)? (?:modo gestos?|gestos?|modo iron man)$").containsMatchIn(t)) return Orden.Gestos(false)
+
+        // Manejo del celular (dictado, redes, agenda, mapas, ajustes…): exigen la frase entera, por eso van primero.
+        InterpreteCelular.interpretar(texto, t)?.let { return it }
 
         // Computadora (antes que imágenes y WhatsApp: «mandá la última foto a la compu»).
         computadora(texto, t)?.let { return it }
@@ -422,7 +425,7 @@ object Interprete {
     }
 
     /** «5 minutos», «un minuto y medio», «media hora», «30 segundos», «1 hora». */
-    private fun duracion(t: String): Int? {
+    internal fun duracion(t: String): Int? {
         if (Regex("\\bmedia hora\\b").containsMatchIn(t)) return 30 * 60
         var total = 0
         var hubo = false
@@ -441,7 +444,7 @@ object Interprete {
     }
 
     /** «a las 7», «a las 7 y media», «a las 7:30», «a las 6 y cuarto de la tarde», «a las 19». */
-    private fun horaDe(t: String): Pair<Int, Int>? {
+    internal fun horaDe(t: String): Pair<Int, Int>? {
         val m = Regex("\\b(?:a|de|para) las? (\\d{1,2}|[a-z]+)(?::(\\d{2})| y (media|cuarto|\\d{1,2}|[a-z]+))?").find(t) ?: return null
         var h = numero(m.groupValues[1]) ?: return null
         val min = when {

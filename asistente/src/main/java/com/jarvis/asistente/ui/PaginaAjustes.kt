@@ -16,6 +16,7 @@ import com.jarvis.asistente.util.Claves
 import com.jarvis.asistente.util.Registro
 import com.jarvis.asistente.util.Resumen
 import com.jarvis.asistente.voz.Habla
+import com.jarvis.asistente.voz.VozDueno
 import com.jarvis.asistente.voz.VozGemini
 import com.jarvis.asistente.voz.VozPropia
 import com.jarvis.asistente.ordenes.Frases
@@ -38,6 +39,33 @@ class PaginaAjustes(private val a: MainActivity) {
         pz.grupo(col, "Escucha",
             pz.filaLista("JARVIS escuchando", if (activo) "Encendido · también desde los ajustes rápidos" else "Apagado",
                 pz.Interruptor(activo, "Encender o apagar la escucha") { si -> if (si) a.encenderEscucha() else a.apagarEscucha() }, ultimo = true))
+
+        val hayVoz = VozDueno.registrada(a)
+        val soloMia = VozDueno.activa(a)
+        val sens = VozDueno.sensibilidad(a)
+        pz.grupo(col, "Reconocer mi voz",
+            pz.filaLista("Obedecer solo a mi voz", when {
+                !hayVoz -> "Primero registre su voz (abajo)"
+                !soloMia -> "Apagado: obedece a cualquiera"
+                !VozDueno.revisaOrdenes(a) -> "A los demás les dice «Hola, extraño». Reconoce quién dice «Jarvis», no quién da la orden; por eso la escucha continua queda en pausa"
+                else -> "A los demás les dice «Hola, extraño»"
+            }, pz.Interruptor(soloMia, "Obedecer solo a mi voz") { si ->
+                if (si && !hayVoz) { a.aviso("Primero registre su voz."); a.refrescar(); return@Interruptor }
+                VozDueno.activar(a, si); Registro.anotar(a, "Ajustes", "Solo mi voz ${if (si) "activado" else "desactivado"}"); a.refrescar()
+                a.aviso("Se aplica desde el próximo «Jarvis».")
+            }, colorSub = if (hayVoz) Tema.TEXTO_2 else Tema.CORAL),
+            pz.filaLista(if (hayVoz) "Registrar de nuevo o probar" else "Registrar mi voz", "Un minuto, en un lugar sin ruido", pz.flecha(), ultimo = !hayVoz) {
+                a.startActivity(android.content.Intent(a, RegistrarVozActivity::class.java)) },
+            *(if (hayVoz) arrayOf(
+                pz.filaLista("Sensibilidad", sens.titulo, pz.flecha()) {
+                    val op = VozDueno.Sensibilidad.entries
+                    a.dialogo().setTitle("Sensibilidad").setSingleChoiceItems(op.map { it.titulo }.toTypedArray(), op.indexOf(sens)) { d, i ->
+                        VozDueno.setSensibilidad(a, op[i]); d.dismiss(); a.refrescar() }.setNegativeButton("Cancelar", null).show()
+                },
+                pz.filaLista("Borrar mi voz registrada", "JARVIS vuelve a obedecer a cualquiera", pz.flecha(), ultimo = true, colorSub = Tema.CORAL) {
+                    a.dialogo().setTitle("¿Borrar la voz registrada?").setPositiveButton("Borrar") { _, _ -> VozDueno.borrar(a); a.refrescar() }
+                        .setNegativeButton("Cancelar", null).show()
+                }) else emptyArray()))
 
         pz.grupo(col, "Voz y modelos", *Modelos.Modelo.entries.mapIndexed { i, m -> filaModelo(m, i == Modelos.Modelo.entries.size - 1) }.toTypedArray())
 
@@ -154,6 +182,29 @@ class PaginaAjustes(private val a: MainActivity) {
             pz.filaLista("Sin repetir «Jarvis»", "Después del primer «Jarvis» sigue atento hasta que lo apague. Sin «Jarvis» solo hace órdenes claras; con música sonando vuelve a pedirlo. Gasta más batería.",
                 pz.Interruptor(com.jarvis.asistente.servicio.JarvisService.continua(a), "Escucha continua") { si ->
                     com.jarvis.asistente.servicio.JarvisService.setContinua(a, si); a.refrescar() }, ultimo = true))
+
+        val pant = com.jarvis.asistente.pantalla.Pantalla
+        val docs = com.jarvis.asistente.documentos.Documentos
+        val R = com.jarvis.asistente.rutinas.Rutinas
+        val listaDocs = try { docs.lista(a) } catch (_: Exception) { emptyList() }
+        val listaRut = R.lista(a)
+        pz.grupo(col, "Pantalla, documentos y rutinas",
+            pz.filaLista("Compartir la pantalla con Gemini", if (pant.compartir(a)) "Al pedirle resumir o traducir la pantalla, ese texto va a Gemini. No lo use con datos privados a la vista."
+                else "Apagado: leerla en voz alta se hace en el teléfono; resumir y traducir, solo con Gemma",
+                pz.Interruptor(pant.compartir(a), "Compartir la pantalla con Gemini") { si -> pant.setCompartir(a, si); a.refrescar() }),
+            pz.filaLista("Documentos dictados", if (listaDocs.isEmpty()) "Diga: «Jarvis, abrí un documento de Word»" else "${listaDocs.size} · Documentos/JARVIS · toque para abrir uno",
+                if (listaDocs.isEmpty()) null else pz.flecha()) {
+                if (listaDocs.isNotEmpty()) a.dialogo().setTitle("Documentos").setItems(listaDocs.map { it.nombre }.toTypedArray()) { _, i ->
+                    if (!docs.abrir(a, listaDocs[i])) a.aviso("No hay una app para abrir documentos de Word.") }.setNegativeButton("Cerrar", null).show()
+            },
+            pz.filaLista("Rutinas", if (listaRut.isEmpty()) "Diga: «Jarvis, creá la rutina estudio»" else listaRut.joinToString(" · ") { it.nombre } + " · toque para ver o borrar",
+                if (listaRut.isEmpty()) null else pz.flecha(), ultimo = true) {
+                if (listaRut.isNotEmpty()) a.dialogo().setTitle("Rutinas").setItems(listaRut.map { "${it.nombre} (${it.cuandoTexto()})" }.toTypedArray()) { _, i ->
+                    val r = listaRut[i]
+                    a.dialogo().setTitle(r.nombre).setMessage(r.cuandoTexto() + "\n\n" + r.pasos.joinToString("\n") { "• $it" })
+                        .setPositiveButton("Borrar") { _, _ -> R.quitar(a, r.nombre); a.refrescar() }.setNegativeButton("Cerrar", null).show()
+                }.setNegativeButton("Cerrar", null).show()
+            })
 
         pz.grupo(col, "Personalidad",
             pz.filaLista("Comentarios propios", "Madrugada, batería, cargador, buenos días con el clima y 2 h de pantalla · hasta ${com.jarvis.asistente.servicio.Comentarios.MAX_DIA} por día; nunca con no molestar",

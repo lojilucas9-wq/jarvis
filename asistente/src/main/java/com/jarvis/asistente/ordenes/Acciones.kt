@@ -96,7 +96,8 @@ object Acciones {
                     return Preparacion.Respuesta("Necesito permiso para hacer llamadas, señor. Puede darlo desde mi aplicación.")
                 Registro.anotar(ctx, PARTE, "llamar: contacto encontrado, esperando confirmación")
                 Preparacion.Pregunta("¿Llamo a ${c.nombre}, señor?", "Llamando a ${c.nombre}, señor.") {
-                    ctx.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", tel, null), Bundle())
+                    ctx.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", tel, null),
+                        Bundle().apply { if (o.altavoz) putBoolean(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, true) })
                     Registro.anotar(ctx, PARTE, "llamar: hecha (confirmada)")
                 }
             }
@@ -260,6 +261,7 @@ object Acciones {
         Orden.ListaVaciar -> Lista.vaciar(ctx).let { if (it == 0) "La lista ya estaba vacía, señor." else "Lista vaciada, señor." }
         Orden.Buscame -> { buscame(ctx); "Aquí estoy, señor." }
         is Orden.Charla -> o.respuesta
+        is OrdenCelular -> AccionesCelular.hacer(ctx, o)
         is Orden.Llamar, is Orden.WhatsApp, is Orden.EnviarImagen -> "Eso necesita su confirmación, señor."
         Orden.Desconocida -> Frases.noSe()
     }
