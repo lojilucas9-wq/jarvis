@@ -11,6 +11,7 @@ import com.google.ai.edge.litertlm.SamplerConfig
 import com.jarvis.asistente.memoria.Memoria
 import com.jarvis.asistente.modelos.Modelos
 import com.jarvis.asistente.ordenes.Orden
+import com.jarvis.asistente.ordenes.OrdenCelular
 import com.jarvis.asistente.util.Registro
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -175,6 +176,31 @@ object Cerebro {
         }
     }
 
+    /**
+     * Texto libre: corrige, resume o traduce [texto] según [instruccion]. Primero Gemini (si está activado y
+     * [nube] lo permite) y si no, Gemma. null = ninguno pudo. Llamar fuera del hilo principal.
+     */
+    fun redactar(ctx: Context, instruccion: String, texto: String, nube: Boolean = true): String? {
+        if (nube && Gemini.activo(ctx) && Gemini.conInternet(ctx)) {
+            try { return Gemini.redactar(ctx, instruccion, texto) } catch (e: Exception) { Registro.anotar(ctx, PARTE, "Gemini no pudo redactar (${e.message})") }
+        }
+        if (!disponible(ctx)) return null
+        synchronized(lock) {
+            val e = cargar(ctx)
+            // LiteRT-LM admite una conversación por vez: se cierra la charla en curso.
+            cerrarConv()
+            ultimoUso = System.currentTimeMillis()
+            val c = e.createConversation(ConversationConfig(systemInstruction = Contents.of(instruccion),
+                samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = 0.2)))
+            val vigia = thread(name = "jarvis-redactar-vigia") {
+                try { Thread.sleep(45_000) } catch (_: InterruptedException) { return@thread }
+                try { c.cancelProcess() } catch (_: Throwable) {}
+            }
+            try { return c.sendMessage(texto.take(6_000)).toString().trim().ifEmpty { null } }
+            finally { vigia.interrupt(); try { c.close() } catch (_: Throwable) {}; ultimoUso = System.currentTimeMillis() }
+        }
+    }
+
     private fun instrucciones(ctx: Context, bloqueado: Boolean, sinMemoria: Boolean = false): String {
         val ahora = SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy, HH:mm", Locale("es", "AR")).format(Date())
         val datos = if (bloqueado) "(el teléfono está bloqueado: no hables de datos personales del señor)"
@@ -191,7 +217,7 @@ $datos
 Si el señor pregunta por algo que te contó («¿dónde dejé las llaves?»), contéstale con esos datos y con los que vengan junto a su mensaje; si dos datos hablan de lo mismo, vale el más nuevo. Si no tienes el dato, dilo sin inventar.
 
 Acciones que puedes hacer en el teléfono (NINGUNA otra):
-hora, fecha, bateria, linterna_encender, linterna_apagar, volumen_subir, volumen_bajar, volumen_nivel (campo "nivel" 0 a 100), temporizador (campo "segundos"), alarma (campos "hora" 0 a 23 y "minuto"), abrir_app (campo "app"), llamar (campo "contacto": el nombre o apodo tal como lo dijo el señor), whatsapp (campos "contacto" y "mensaje"; prepara el mensaje, no lo envía), clima (el tiempo en su ciudad; campo "dia": 0 hoy, 1 mañana, 2 pasado mañana… hasta 15; campo "dias": 1, o hasta 7 para un pronóstico de varios días seguidos), alarmas_lista (qué alarmas tiene), musica_siguiente, musica_anterior, musica_pausa, musica_seguir, musica_buscar (campos "busqueda": canción, artista o lista; y "app": "spotify", "youtube" o vacío), tele (televisor por infrarrojo; campo "tecla": encender, vol_mas, vol_menos, silencio, canal_mas, canal_menos, fuente, netflix, youtube, arriba, abajo, izquierda, derecha, ok, atras o inicio; o campo "canal" con el número), modo_noche (el señor se va a dormir), lista_agregar (lista de compras; campo "cosas": lista de textos), lista_leer, buscar_telefono (el señor no encuentra el teléfono), foto (saca una foto con cuenta regresiva; campo "selfie" true/false), mandar_pc (manda a la computadora del señor la última foto, la última captura o un texto; campos "tipo": "foto", "captura" o "texto", y "texto"), enviar_imagen (deja lista en WhatsApp la última captura de pantalla o foto; campos "contacto" y "tipo": "captura" o "foto"), recordatorio (campos "texto" y, o bien "minutos" desde ahora, o bien "hora" 0 a 23, "minuto" y "manana" true/false), despedida (cuando el señor se despide o no necesita nada más).
+hora, fecha, bateria, linterna_encender, linterna_apagar, volumen_subir, volumen_bajar, volumen_nivel (campo "nivel" 0 a 100), temporizador (campo "segundos"), alarma (campos "hora" 0 a 23 y "minuto"), abrir_app (campo "app"), llamar (campo "contacto": el nombre o apodo tal como lo dijo el señor), whatsapp (campos "contacto" y "mensaje"; prepara el mensaje, no lo envía), clima (el tiempo en su ciudad; campo "dia": 0 hoy, 1 mañana, 2 pasado mañana… hasta 15; campo "dias": 1, o hasta 7 para un pronóstico de varios días seguidos), alarmas_lista (qué alarmas tiene), musica_siguiente, musica_anterior, musica_pausa, musica_seguir, musica_buscar (campos "busqueda": canción, artista o lista; y "app": "spotify", "youtube" o vacío), tele (televisor por infrarrojo; campo "tecla": encender, vol_mas, vol_menos, silencio, canal_mas, canal_menos, fuente, netflix, youtube, arriba, abajo, izquierda, derecha, ok, atras o inicio; o campo "canal" con el número), modo_noche (el señor se va a dormir), lista_agregar (lista de compras; campo "cosas": lista de textos), lista_leer, buscar_telefono (el señor no encuentra el teléfono), dictar (el señor quiere escribir o dictar un documento de Word; campo opcional "titulo"), navegar (cómo llegar a un lugar; campo "destino"), agenda (qué tiene agendado; campo "dia": 0 hoy, 1 mañana…), pantalla (leer, resumir o traducir lo que se ve en la pantalla; campo "que": "leer", "resumir" o "traducir"), foto (saca una foto con cuenta regresiva; campo "selfie" true/false), mandar_pc (manda a la computadora del señor la última foto, la última captura o un texto; campos "tipo": "foto", "captura" o "texto", y "texto"), enviar_imagen (deja lista en WhatsApp la última captura de pantalla o foto; campos "contacto" y "tipo": "captura" o "foto"), recordatorio (campos "texto" y, o bien "minutos" desde ahora, o bien "hora" 0 a 23, "minuto" y "manana" true/false), despedida (cuando el señor se despide o no necesita nada más).
 Llamar y WhatsApp siempre se confirman con el señor antes de hacerse; tú solo los propones.
 No puedes enviar SMS, buscar en internet ni nada fuera de esa lista: si te lo piden, dilo con amabilidad y sin inventar. Nunca digas que hiciste algo que no está en la lista.
 Las preguntas de cultura general (geografía, historia, ciencia, idiomas, cuentas) contéstalas directamente con lo que sabes. Solo di que no lo sabes cuando se trate de noticias o datos actuales (no tienes internet) o de algo personal del señor que no esté en tu memoria.
@@ -213,6 +239,8 @@ Señor: nos quedamos sin azúcar → {"accion":"lista_agregar","cosas":["Azúcar
 Señor: ¿llevo paraguas? → {"accion":"clima"}
 Señor: no me dejes olvidar el cumpleaños de Ana mañana a las diez → {"accion":"recordatorio","texto":"El cumpleaños de Ana","hora":10,"minuto":0,"manana":true}
 Señor: bueno, me voy a la cama → {"accion":"modo_noche"}
+Señor: tengo que redactar una carta → {"accion":"dictar"}
+Señor: ¿qué dice acá? → {"accion":"pantalla","que":"leer"}
 Señor: sacame una selfie → {"accion":"foto","selfie":true}
 Señor: pasale a Juan la captura que acabo de hacer → {"accion":"enviar_imagen","contacto":"Juan","tipo":"captura"}
 Señor: ¿cuál es la capital de Japón? → {"accion":"ninguna","respuesta":"Tokio, señor."}
@@ -303,6 +331,10 @@ Señor: mandá un SMS a Pedro → {"accion":"ninguna","respuesta":"Me temo que l
                 "captura", "foto" -> Orden.MandarAPc(tipo, null)
                 else -> j.optString("texto").trim().takeIf { it.isNotEmpty() }?.let { Orden.MandarAPc("texto", it) } ?: Orden.Desconocida
             }
+            "dictar" -> OrdenCelular.Dictar(j.optString("titulo").trim().ifEmpty { null })
+            "navegar" -> j.optString("destino").trim().takeIf { it.isNotEmpty() }?.let { OrdenCelular.Navegar(it) } ?: Orden.Desconocida
+            "agenda" -> OrdenCelular.LeerAgenda((entero("dia") ?: 0).coerceIn(0, 60))
+            "pantalla" -> j.optString("que").trim().lowercase().let { OrdenCelular.Pantalla(if (it == "resumir" || it == "traducir") it else "leer") }
             "despedida" -> Orden.Despedida
             "ninguna", "" -> limpiar(j.optString("respuesta")).takeIf { it.length >= 2 }?.let { Orden.Charla(it.take(400)) } ?: Orden.Desconocida
             // Una acción que no está en la lista: se descarta (aunque traiga una respuesta).

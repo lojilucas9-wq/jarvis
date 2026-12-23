@@ -19,8 +19,10 @@ class Oido(private val ctx: Context) {
     private var terminado = true
 
     /** Resultado: texto entendido (o null) y código de error de Android (o null). */
-    fun escuchar(alTerminar: (texto: String?, error: Int?, ms: Long) -> Unit) {
+    /** [dictado]: deja pausas más largas y pide puntuación al reconocedor (si la ofrece). */
+    fun escuchar(dictado: Boolean = false, alTerminar: (texto: String?, error: Int?, ms: Long) -> Unit) {
         cancelar()
+        val silencio = if (dictado) SILENCIO_DICTADO_MS else SILENCIO_MS
         val inicio = System.currentTimeMillis()
         terminado = false
         fun fin(t: String?, e: Int?) {
@@ -40,7 +42,7 @@ class Oido(private val ctx: Context) {
         val vigilante = object : Runnable {
             override fun run() {
                 if (terminado) return
-                if (ultimoParcial.isNotBlank() && System.currentTimeMillis() - cambioParcial > SILENCIO_MS) {
+                if (ultimoParcial.isNotBlank() && System.currentTimeMillis() - cambioParcial > silencio) {
                     try { r.stopListening() } catch (_: Exception) {}
                     return
                 }
@@ -70,12 +72,13 @@ class Oido(private val ctx: Context) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, IDIOMA)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCIO_MS)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCIO_MS)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silencio)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, silencio)
+            if (dictado) putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
         })
         principal.postDelayed(vigilante, 150)
         // Red de seguridad: si el reconocedor no responde, se cierra igual.
-        principal.postDelayed({ fin(null, ERROR_TIEMPO) }, 15_000)
+        principal.postDelayed({ if (ultimoParcial.isNotBlank()) fin(ultimoParcial, null) else fin(null, ERROR_TIEMPO) }, if (dictado) 90_000 else 15_000)
     }
 
     fun cancelar() {
@@ -92,6 +95,7 @@ class Oido(private val ctx: Context) {
         const val ERROR_TIEMPO = -2
         /** Silencio tras la última palabra para dar la orden por terminada. */
         const val SILENCIO_MS = 1200L
+        const val SILENCIO_DICTADO_MS = 2000L
 
         fun describir(e: Int): String = when (e) {
             SpeechRecognizer.ERROR_NO_MATCH -> "no entendió palabras"

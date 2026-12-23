@@ -155,6 +155,29 @@ class PaginaAjustes(private val a: MainActivity) {
                 pz.Interruptor(com.jarvis.asistente.servicio.JarvisService.continua(a), "Escucha continua") { si ->
                     com.jarvis.asistente.servicio.JarvisService.setContinua(a, si); a.refrescar() }, ultimo = true))
 
+        val pant = com.jarvis.asistente.pantalla.Pantalla
+        val docs = com.jarvis.asistente.documentos.Documentos
+        val R = com.jarvis.asistente.rutinas.Rutinas
+        val listaDocs = try { docs.lista(a) } catch (_: Exception) { emptyList() }
+        val listaRut = R.lista(a)
+        pz.grupo(col, "Pantalla, documentos y rutinas",
+            pz.filaLista("Compartir la pantalla con Gemini", if (pant.compartir(a)) "Al pedirle resumir o traducir la pantalla, ese texto va a Gemini. No lo use con datos privados a la vista."
+                else "Apagado: leerla en voz alta se hace en el teléfono; resumir y traducir, solo con Gemma",
+                pz.Interruptor(pant.compartir(a), "Compartir la pantalla con Gemini") { si -> pant.setCompartir(a, si); a.refrescar() }),
+            pz.filaLista("Documentos dictados", if (listaDocs.isEmpty()) "Diga: «Jarvis, abrí un documento de Word»" else "${listaDocs.size} · Documentos/JARVIS · toque para abrir uno",
+                if (listaDocs.isEmpty()) null else pz.flecha()) {
+                if (listaDocs.isNotEmpty()) a.dialogo().setTitle("Documentos").setItems(listaDocs.map { it.nombre }.toTypedArray()) { _, i ->
+                    if (!docs.abrir(a, listaDocs[i])) a.aviso("No hay una app para abrir documentos de Word.") }.setNegativeButton("Cerrar", null).show()
+            },
+            pz.filaLista("Rutinas", if (listaRut.isEmpty()) "Diga: «Jarvis, creá la rutina estudio»" else listaRut.joinToString(" · ") { it.nombre } + " · toque para ver o borrar",
+                if (listaRut.isEmpty()) null else pz.flecha(), ultimo = true) {
+                if (listaRut.isNotEmpty()) a.dialogo().setTitle("Rutinas").setItems(listaRut.map { "${it.nombre} (${it.cuandoTexto()})" }.toTypedArray()) { _, i ->
+                    val r = listaRut[i]
+                    a.dialogo().setTitle(r.nombre).setMessage(r.cuandoTexto() + "\n\n" + r.pasos.joinToString("\n") { "• $it" })
+                        .setPositiveButton("Borrar") { _, _ -> R.quitar(a, r.nombre); a.refrescar() }.setNegativeButton("Cerrar", null).show()
+                }.setNegativeButton("Cerrar", null).show()
+            })
+
         pz.grupo(col, "Personalidad",
             pz.filaLista("Comentarios propios", "Madrugada, batería, cargador, buenos días con el clima y 2 h de pantalla · hasta ${com.jarvis.asistente.servicio.Comentarios.MAX_DIA} por día; nunca con no molestar",
                 pz.Interruptor(com.jarvis.asistente.servicio.Comentarios.activos(a), "Comentarios propios") { si ->

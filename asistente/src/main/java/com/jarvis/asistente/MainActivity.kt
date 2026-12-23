@@ -208,6 +208,15 @@ class MainActivity : Activity() {
             Permiso("Cámara y fotos", "Para sacar fotos por voz y mandar la última captura",
                 tienePermiso(Manifest.permission.CAMERA) && tienePermiso(Manifest.permission.READ_MEDIA_IMAGES)) {
                 requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.READ_MEDIA_IMAGES), 3) },
+            Permiso("Agenda", "Para anotar citas y decirle qué tiene hoy",
+                tienePermiso(Manifest.permission.READ_CALENDAR) && tienePermiso(Manifest.permission.WRITE_CALENDAR)) {
+                requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR), 4) },
+            Permiso("Atender y cortar llamadas", "«Jarvis, atendé» mientras suena", tienePermiso(Manifest.permission.ANSWER_PHONE_CALLS)) {
+                requestPermissions(arrayOf(Manifest.permission.ANSWER_PHONE_CALLS), 5) },
+            Permiso("Modificar ajustes", "Para el brillo y el giro de la pantalla", Settings.System.canWrite(this)) {
+                startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))) },
+            Permiso("Asistente del teléfono", "Reemplaza a Gemini en el botón · lee la pantalla cuando se lo pide",
+                getSystemService(android.app.role.RoleManager::class.java).isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT)) { elegirAsistente() },
             Permiso("Alarmas exactas", "Sin esto, la alarma puede sonar tarde",
                 getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) {
                 startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))) },
@@ -221,6 +230,12 @@ class MainActivity : Activity() {
             Permiso("Ventanas emergentes de HyperOS", "Permiso propio de Xiaomi", true, manual = true) { abrirPermisosHyperOs() },
             Permiso("Inicio automático y batería", "«Inicio automático» y batería «Sin restricciones»", true, manual = true) { ajustesApp() },
         )
+    }
+
+    /** Android no deja pedirlo con un cartel: se abre la pantalla donde se elige. */
+    fun elegirAsistente() {
+        for (accion in listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, Settings.ACTION_SETTINGS))
+            try { startActivity(Intent(accion)); aviso("Elija JARVIS como app de asistente digital."); return } catch (_: Exception) {}
     }
 
     fun permisosFaltantes() = permisos().count { !it.ok }

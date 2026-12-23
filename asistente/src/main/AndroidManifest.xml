@@ -32,6 +32,11 @@
     <!-- Gestos con la mano: cámara de adelante + captura de pantalla en un servicio visible (notificación). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- Manejo del celular: agenda, atender o cortar llamadas, brillo y giro de la pantalla. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-feature android:name="android.hardware.consumerir" android:required="false" />
 
     <queries>
@@ -59,6 +64,16 @@
         <package android:name="com.google.android.youtube" />
         <intent>
             <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+        </intent>
+        <!-- Abrir documentos de Word y enlaces. -->
+        <package android:name="com.microsoft.office.word" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
         </intent>
     </queries>
 
@@ -101,6 +116,30 @@
         <activity android:name=".imagenes.FotoActivity" android:exported="false" android:screenOrientation="portrait"
             android:excludeFromRecents="true" android:taskAffinity="com.jarvis.asistente.foto"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+        <activity android:name=".grabar.VideoActivity" android:exported="false" android:screenOrientation="portrait"
+            android:excludeFromRecents="true" android:taskAffinity="com.jarvis.asistente.video"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+        <activity android:name=".documentos.DictadoActivity" android:exported="false" android:launchMode="singleTask"
+            android:taskAffinity="com.jarvis.asistente.dictado" android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <!-- JARVIS como asistente del teléfono: solo si el señor lo elige en los ajustes de Android. -->
+        <service android:name=".pantalla.JarvisVoiceService" android:exported="true"
+            android:label="JARVIS" android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data android:name="android.voice_interaction" android:resource="@xml/voice_interaction_service" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+        <service android:name=".pantalla.JarvisSessionService" android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service android:name=".pantalla.JarvisRecognitionService" android:exported="true" android:label="JARVIS"
+            android:permission="android.permission.RECORD_AUDIO">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data android:name="android.speech" android:resource="@xml/recognition_service" />
+        </service>
         <activity android:name=".gestos.GestosActivity" android:exported="false" android:excludeFromRecents="true"
             android:taskAffinity="com.jarvis.asistente.gestos" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service android:name=".gestos.GestosService" android:exported="false"
