@@ -62,6 +62,8 @@ class JarvisService : Service() {
     private var sesionAbierta = false
     /** Escuchando sin «Jarvis» entre conversaciones: solo se hacen órdenes claras, lo demás se ignora callado. */
     private var libre = false
+    /** JARVIS está hablando por su cuenta (recordatorio, comentario, rutina): no se reabre el reconocedor. */
+    private var hablaPropia = false
     /** «Jarvis» sonó dudoso: se decide quién es con la primera orden. */
     private var dudosa = false
     private var ultimaVozSegura = 0L
@@ -118,7 +120,7 @@ class JarvisService : Service() {
         handler.removeCallbacks(revisarCerebro)
         handler.postDelayed(revisarCerebro, 60_000)
         vigiaAuricular = com.jarvis.asistente.voz.Auricular.vigilar(this, handler) { conectado -> alCambiarAuricular(conectado) }
-        comentarios = Comentarios(this, handler, { activo && !atendiendo && !microfonoPausado }) { comentar(it) }.also { it.iniciar() }
+        comentarios = Comentarios(this, handler, { activo && (!atendiendo || libre) && !microfonoPausado }) { comentar(it) }.also { it.iniciar() }
         avisarCambio()
         if (despertarAhora) handler.postDelayed({ rutinaDespertar(esRespaldo) }, 300)
         if (atenderYa) handler.postDelayed({ atenderBoton() }, 300)
@@ -325,7 +327,7 @@ class JarvisService : Service() {
      * 15 segundos sin oír una orden ([SILENCIO_FIN_MS]), y entonces se retira sin decir nada.
      */
     private fun escucharOrden(seguimiento: Boolean, limite: Long = System.currentTimeMillis() + SILENCIO_FIN_MS) {
-        if (!activo || !atendiendo) return
+        if (!activo || !atendiendo || hablaPropia) return
         enConversacion = seguimiento
         avisarCambio()
         val o = oido ?: return
@@ -483,7 +485,8 @@ class JarvisService : Service() {
      */
     private fun rutinaDespertar(respaldo: Boolean) {
         if (!activo) return
-        if (atendiendo) { Registro.anotar(this, parte, "Rutina de despertar omitida: JARVIS ya estaba atendiendo"); return }
+        if (atendiendo && !libre) { Registro.anotar(this, parte, "Rutina de despertar omitida: JARVIS ya estaba atendiendo"); return }
+        soltarLibre()
         cerrarMicrofono()
         atendiendo = true
         avisarCambio()
@@ -547,14 +550,15 @@ class JarvisService : Service() {
         if (!activo) return
         if (atendiendo && !libre) { if (intentos < 15) handler.postDelayed({ correrRutina(nombre, intentos + 1) }, 20_000); return }
         val pausado = microfonoPausado
-        if (libre) { oido?.cancelar(); libre = false }
+        soltarLibre()
         cerrarMicrofono()
         atendiendo = true
+        hablaPropia = true
         avisarCambio()
         Registro.anotar(this, "Rutinas", "Corre sola (${r.cuando}): ${r.pasos.size} pasos")
         thread(name = "jarvis-rutina") {
             val dicho = Cadena.deRutina(r.pasos).map { o -> Acciones.ejecutar(this, o).also { Thread.sleep(250) } }.filter { it.isNotEmpty() }.distinct().joinToString(" ")
-            handler.post { if (activo) { if (pausado) { atendiendo = false; avisarCambio() } else terminarConversacion(dicho.ifEmpty { null }) } }
+            handler.post { hablaPropia = false; if (activo) { if (pausado) { atendiendo = false; avisarCambio() } else terminarConversacion(dicho.ifEmpty { null }) } }
         }
     }
 
@@ -627,13 +631,23 @@ class JarvisService : Service() {
     /** Un recordatorio llegó a su hora: si JARVIS está libre, lo dice en voz alta. */
     private fun recordar(texto: String) {
         if (texto.isBlank()) return
-        if (atendiendo) { handler.postDelayed({ recordar(texto) }, 20_000); return }
+        if (atendiendo && !libre) { handler.postDelayed({ recordar(texto) }, 20_000); return }
+        // En la escucha continua `atendiendo` queda siempre en true: se corta la escucha libre para hablar.
+        soltarLibre()
         cerrarMicrofono()
         atendiendo = true
+        hablaPropia = true
         thread(name = "jarvis-recordar") {
             try { Habla.decir(this, "Señor, le recuerdo: $texto") } catch (_: Exception) {}
-            handler.post { terminarConversacion(null) }
+            handler.post { hablaPropia = false; terminarConversacion(null) }
         }
+    }
+
+    /** Escucha continua: si estaba escuchando libre, corta el reconocedor para que JARVIS pueda hablar solo. */
+    private fun soltarLibre() {
+        if (!libre) return
+        oido?.cancelar()
+        libre = false
     }
 
     /** Se conectó o desconectó un auricular Bluetooth con micrófono. */
@@ -656,14 +670,16 @@ class JarvisService : Service() {
 
     /** Comentario propio (personalidad): habla solo si JARVIS está libre y vuelve a esperar «Jarvis». */
     private fun comentar(frases: List<String>) {
-        if (!activo || atendiendo || microfonoPausado || frases.isEmpty()) return
+        if (!activo || (atendiendo && !libre) || microfonoPausado || frases.isEmpty()) return
+        soltarLibre()
         cerrarMicrofono()
         atendiendo = true
+        hablaPropia = true
         avisarCambio()
         thread(name = "jarvis-comentario") {
             for (f in frases) try { Habla.decir(this, f) } catch (_: Exception) {}
             ultimaCharla = System.currentTimeMillis()
-            handler.post { terminarConversacion(null) }
+            handler.post { hablaPropia = false; terminarConversacion(null) }
         }
     }
 
