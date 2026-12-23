@@ -47,7 +47,7 @@ object Resumen {
                 txt.startsWith("Se cerró sin que la apagaran") || parte == "Vigía" -> d.cortesSistema++
                 txt.startsWith("Sigue encendida") -> d.horasEscucha++
             }
-            if (parte == "CIERRE") { d.cierres++; d.ejemplosError += txt.take(90) }
+            if (parte == "CIERRE") { d.cierres++; d.ejemplosError += txt.take(220) }
             else if ("ERROR" in txt) { d.errores++; d.ejemplosError += "[$parte] ${txt.take(80)}" }
             // Batería: se mide la bajada entre dos lecturas seguidas sin cargador.
             bateria.find(txt)?.let { b ->
