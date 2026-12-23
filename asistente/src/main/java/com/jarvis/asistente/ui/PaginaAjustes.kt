@@ -16,6 +16,7 @@ import com.jarvis.asistente.util.Claves
 import com.jarvis.asistente.util.Registro
 import com.jarvis.asistente.util.Resumen
 import com.jarvis.asistente.voz.Habla
+import com.jarvis.asistente.voz.VozDueno
 import com.jarvis.asistente.voz.VozGemini
 import com.jarvis.asistente.voz.VozPropia
 import com.jarvis.asistente.ordenes.Frases
@@ -38,6 +39,33 @@ class PaginaAjustes(private val a: MainActivity) {
         pz.grupo(col, "Escucha",
             pz.filaLista("JARVIS escuchando", if (activo) "Encendido · también desde los ajustes rápidos" else "Apagado",
                 pz.Interruptor(activo, "Encender o apagar la escucha") { si -> if (si) a.encenderEscucha() else a.apagarEscucha() }, ultimo = true))
+
+        val hayVoz = VozDueno.registrada(a)
+        val soloMia = VozDueno.activa(a)
+        val sens = VozDueno.sensibilidad(a)
+        pz.grupo(col, "Reconocer mi voz",
+            pz.filaLista("Obedecer solo a mi voz", when {
+                !hayVoz -> "Primero registre su voz (abajo)"
+                !soloMia -> "Apagado: obedece a cualquiera"
+                !VozDueno.revisaOrdenes(a) -> "A los demás les dice «Hola, extraño». Reconoce quién dice «Jarvis», no quién da la orden; por eso la escucha continua queda en pausa"
+                else -> "A los demás les dice «Hola, extraño»"
+            }, pz.Interruptor(soloMia, "Obedecer solo a mi voz") { si ->
+                if (si && !hayVoz) { a.aviso("Primero registre su voz."); a.refrescar(); return@Interruptor }
+                VozDueno.activar(a, si); Registro.anotar(a, "Ajustes", "Solo mi voz ${if (si) "activado" else "desactivado"}"); a.refrescar()
+                a.aviso("Se aplica desde el próximo «Jarvis».")
+            }, colorSub = if (hayVoz) Tema.TEXTO_2 else Tema.CORAL),
+            pz.filaLista(if (hayVoz) "Registrar de nuevo o probar" else "Registrar mi voz", "Un minuto, en un lugar sin ruido", pz.flecha(), ultimo = !hayVoz) {
+                a.startActivity(android.content.Intent(a, RegistrarVozActivity::class.java)) },
+            *(if (hayVoz) arrayOf(
+                pz.filaLista("Sensibilidad", sens.titulo, pz.flecha()) {
+                    val op = VozDueno.Sensibilidad.entries
+                    a.dialogo().setTitle("Sensibilidad").setSingleChoiceItems(op.map { it.titulo }.toTypedArray(), op.indexOf(sens)) { d, i ->
+                        VozDueno.setSensibilidad(a, op[i]); d.dismiss(); a.refrescar() }.setNegativeButton("Cancelar", null).show()
+                },
+                pz.filaLista("Borrar mi voz registrada", "JARVIS vuelve a obedecer a cualquiera", pz.flecha(), ultimo = true, colorSub = Tema.CORAL) {
+                    a.dialogo().setTitle("¿Borrar la voz registrada?").setPositiveButton("Borrar") { _, _ -> VozDueno.borrar(a); a.refrescar() }
+                        .setNegativeButton("Cancelar", null).show()
+                }) else emptyArray()))
 
         pz.grupo(col, "Voz y modelos", *Modelos.Modelo.entries.mapIndexed { i, m -> filaModelo(m, i == Modelos.Modelo.entries.size - 1) }.toTypedArray())
 

@@ -17,16 +17,35 @@ class Oido(private val ctx: Context) {
     private val principal = Handler(Looper.getMainLooper())
     private var rec: SpeechRecognizer? = null
     private var terminado = true
+    private var fuente: FuenteAudio? = null
+    private var fallosFuente = 0
+    /** El reconocedor falló varias veces seguidas con audio propio; se usa su micrófono. */
+    val fuenteFallo get() = fallosFuente >= MAX_FALLOS_FUENTE
 
-    /** Resultado: texto entendido (o null) y código de error de Android (o null). */
-    fun escuchar(alTerminar: (texto: String?, error: Int?, ms: Long) -> Unit) {
+    /** Audio de lo último que se escuchó, solo si se escuchó con audio propio. Queda en memoria hasta la próxima vez. */
+    var ultimoAudio: ShortArray? = null; private set
+
+    /**
+     * Resultado: texto entendido (o null) y código de error de Android (o null).
+     * Con [audioPropio], JARVIS graba y le pasa el audio al reconocedor (para saber quién habló);
+     * [grabado] reemplaza al micrófono en la prueba de esa función.
+     */
+    fun escuchar(audioPropio: Boolean = false, grabado: ShortArray? = null, alTerminar: (texto: String?, error: Int?, ms: Long) -> Unit) {
         cancelar()
         val inicio = System.currentTimeMillis()
         terminado = false
+        ultimoAudio = null
         fun fin(t: String?, e: Int?) {
             if (terminado) return
             terminado = true
             principal.removeCallbacksAndMessages(null)
+            fuente?.let {
+                ultimoAudio = it.audio()
+                // Si el reconocedor falla seguido con audio propio, se vuelve a su micrófono.
+                fallosFuente = if (t != null) 0 else if (e in ERRORES_FUENTE) fallosFuente + 1 else fallosFuente
+                it.cerrar()
+            }
+            fuente = null
             rec?.destroy(); rec = null
             alTerminar(t, e, System.currentTimeMillis() - inicio)
         }
@@ -41,6 +60,7 @@ class Oido(private val ctx: Context) {
             override fun run() {
                 if (terminado) return
                 if (ultimoParcial.isNotBlank() && System.currentTimeMillis() - cambioParcial > SILENCIO_MS) {
+                    fuente?.terminar()
                     try { r.stopListening() } catch (_: Exception) {}
                     return
                 }
@@ -65,6 +85,8 @@ class Oido(private val ctx: Context) {
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
+        val f = if ((audioPropio && !fuenteFallo) || grabado != null)
+            try { FuenteAudio(ctx, grabado).also { fuente = it; it.empezar() } } catch (_: Exception) { null } else null
         r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, IDIOMA)
@@ -72,15 +94,27 @@ class Oido(private val ctx: Context) {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCIO_MS)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCIO_MS)
+            if (f != null) {
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, f.lectura)
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, Recorte.FREC)
+            }
         })
         principal.postDelayed(vigilante, 150)
         // Red de seguridad: si el reconocedor no responde, se cierra igual.
-        principal.postDelayed({ fin(null, ERROR_TIEMPO) }, 15_000)
+        principal.postDelayed({
+            // Con audio propio el reconocedor puede no avisar que hubo silencio: no es un error.
+            val callado = f != null && Recorte.soloVoz(f.audio()).size < Recorte.FREC / 2
+            if (ultimoParcial.isNotBlank()) fin(ultimoParcial, null)
+            else fin(null, if (callado) SpeechRecognizer.ERROR_SPEECH_TIMEOUT else ERROR_TIEMPO)
+        }, 15_000)
     }
 
     fun cancelar() {
         principal.removeCallbacksAndMessages(null)
         terminado = true
+        fuente?.cerrar(); fuente = null
         rec?.let { try { it.cancel() } catch (_: Exception) {}; it.destroy() }
         rec = null
     }
@@ -90,6 +124,8 @@ class Oido(private val ctx: Context) {
         const val IDIOMA = "es-US"
         const val ERROR_SIN_OFFLINE = -1
         const val ERROR_TIEMPO = -2
+        private const val MAX_FALLOS_FUENTE = 4
+        private val ERRORES_FUENTE = setOf(SpeechRecognizer.ERROR_AUDIO, SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_SERVER)
         /** Silencio tras la última palabra para dar la orden por terminada. */
         const val SILENCIO_MS = 1200L
 
