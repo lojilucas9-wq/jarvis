@@ -265,7 +265,15 @@ object Interprete {
         Regex("\\bcanal (?:numero )?(\\d{1,4}|[a-z]+(?: y [a-z]+)?)\\b").find(t)?.let { m ->
             numero(m.groupValues[1])?.let { return Orden.Tele("canal", canal = it) }
         }
-        val veces = Regex("\\b(\\d+|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez) (?:veces|puntos|rayitas|niveles)\\b").find(t)?.groupValues?.get(1)?.let { numero(it) } ?: 1
+        val num = "(\\d{1,3}|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|quince|veinte|veinticinco|treinta|cuarenta|cincuenta)"
+        var veces = Regex("\\b$num (?:veces|puntos|rayitas|niveles|toques)\\b").find(t)?.groupValues?.get(1)?.let { numero(it) } ?: 1
+        if (tiene("volumen", "sonido")) {
+            // «poné el volumen de la tele en 20», «subí la tele al 20»: la tele no dice en qué volumen está,
+            // así que se baja a cero y se sube hasta ese número.
+            Regex("\\b(?:al|en|a) (?:nivel |volumen )?$num\\b").find(t)?.groupValues?.get(1)?.let { numero(it) }?.let { return Orden.Tele("vol_nivel", it.coerceIn(0, 60)) }
+            // «subí 5 el volumen», «bajale 3 a la tele»: esa cantidad de toques.
+            if (veces == 1) Regex("\\b(?:subi|subile|sube|suba|baja|bajale|bajar|subir|baje) (?:el volumen |el sonido )?$num\\b").find(t)?.groupValues?.get(1)?.let { numero(it) }?.let { veces = it }
+        }
         return when {
             tiene("volumen", "sonido") && tiene("baja", "bajar", "bajale", "baje", "menos") -> Orden.Tele("vol_menos", if (veces > 1) veces else 3)
             tiene("volumen", "sonido") || tiene("mas fuerte") -> Orden.Tele("vol_mas", if (veces > 1) veces else 3)

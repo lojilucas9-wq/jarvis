@@ -418,6 +418,7 @@ object Acciones {
     private fun tele(ctx: Context, o: Orden.Tele): String {
         if (!Tele.hayEmisor(ctx)) return "Este teléfono no tiene emisor infrarrojo, señor."
         if (o.canal != null) { Tele.canal(ctx, o.canal); return "" }
+        if (o.tecla == "vol_nivel") { Tele.volumen(ctx, o.veces); return "" }
         val t = when (o.tecla) {
             "vol_mas" -> Tele.Tecla.VOL_MAS; "vol_menos" -> Tele.Tecla.VOL_MENOS; "silencio" -> Tele.Tecla.SILENCIO
             "canal_mas" -> Tele.Tecla.CANAL_MAS; "canal_menos" -> Tele.Tecla.CANAL_MENOS; "fuente" -> Tele.Tecla.FUENTE
