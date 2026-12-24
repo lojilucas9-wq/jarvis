@@ -29,6 +29,15 @@ object Musica {
         am.dispatchMediaKeyEvent(KeyEvent(ahora, ahora + 20, KeyEvent.ACTION_UP, t.codigo, 0))
     }
 
+    /** Abre la app de música (Spotify, si no YouTube Music) y, cuando cargó, le da play a lo último que sonaba. */
+    fun abrirYReproducir(ctx: Context) {
+        val p = listOf(SPOTIFY, YT_MUSIC).firstOrNull { instalada(ctx, it) } ?: return
+        val i = ctx.packageManager.getLaunchIntentForPackage(p) ?: return
+        ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Thread.sleep(3500)
+        if (!sonando(ctx)) tecla(ctx, Tecla.SEGUIR)
+    }
+
     fun sonando(ctx: Context) = ctx.getSystemService(AudioManager::class.java).isMusicActive
 
     fun instalada(ctx: Context, paquete: String) =

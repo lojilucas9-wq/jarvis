@@ -32,6 +32,10 @@ sealed class Orden(val riesgo: Riesgo, val tipo: String) {
     /** Desactivar una alarma: a una hora concreta o, si no se dice, la próxima. */
     class QuitarAlarma(val hora: Int?, val minuto: Int?, val todas: Boolean = false) : Orden(Riesgo.MEDIO, "desactivar alarma")
     class AbrirApp(val nombre: String) : Orden(Riesgo.MEDIO, "abrir app")
+    /** Cerrar una app por nombre; [nombre] null = todas, "" = la que esté en pantalla. */
+    class CerrarApp(val nombre: String?) : Orden(Riesgo.MEDIO, "cerrar app")
+    /** Pantalla de inicio del teléfono ([jarvis] = false) o el menú de JARVIS ([jarvis] = true). */
+    class Inicio(val jarvis: Boolean) : Orden(Riesgo.BAJO, "inicio")
     /** Memoria local (etapa 4). Recordar es inofensivo; leer o borrar la memoria exige desbloquear. */
     class Recordar(val dato: String) : Orden(Riesgo.BAJO, "recordar")
     object QueRecuerdas : Orden(Riesgo.MEDIO, "leer memoria")
@@ -172,6 +176,7 @@ object Interprete {
 
         // Televisor (antes que el volumen del teléfono: «subí el volumen de la tele»).
         tele(t)?.let { return it }
+        inicioYCerrar(t)?.let { return it }
 
         if (Regex("^(?:(?:gracias|listo|bueno)(?: jarvis)? )?(?:jarvis )?(?:gracias jarvis|muchas gracias jarvis|gracias jarvis apagate|apagate|apaguese|apagarte|desconectate|desconectese|anda a dormir|deja de escuchar|apaga la escucha|apagar la escucha|fuera de servicio)(?: jarvis)?$").containsMatchIn(t))
             return Orden.Apagar
@@ -298,6 +303,25 @@ object Interprete {
             tiene("inicio", "menu", "home", "principal") -> Orden.Tele("inicio")
             else -> null
         }
+    }
+
+    /** «volvé al inicio», «abrí tu menú», «cerrá Spotify», «cerrá todo». */
+    private fun inicioYCerrar(t: String): Orden? {
+        val s = t.removePrefix("jarvis ").trim()
+        if (Regex("^(?:volve|volver|anda|ir|ve|vamos|llevame|pasa|anda|tira|manda(?:me)?)(?: a| al| para)?(?: la)? (?:al )?(?:inicio|pantalla (?:de )?inicio|pantalla principal|escritorio|home|menu principal del (?:telefono|celular))$").matches(s)
+            || s in setOf("inicio", "al inicio", "pantalla de inicio", "home", "sali", "sali de aca", "salir", "minimiza", "minimiza todo"))
+            return Orden.Inicio(false)
+        if (Regex("^(?:volve|volver|anda|ir|abri|abrir|mostrame|pasa)(?: a| al)? (?:tu|el|la) (?:menu|app|aplicacion|pantalla)(?: de jarvis)?$").matches(s)
+            || Regex("^(?:volve|volver|anda|ir|abri|mostrame)(?: a| al)? ?(?:su |tu )?menu(?: de jarvis)?$").matches(s)
+            || s in setOf("abri jarvis", "menu de jarvis", "tu menu", "abrite", "mostrate")) return Orden.Inicio(true)
+        if (Regex("^(?:cerra|cierra|cerrar|cerrame|mata|matá|liquida)(?: todo| todas(?: las)? (?:apps|aplicaciones)| las (?:apps|aplicaciones)(?: abiertas)?| todas)$").matches(s)) return Orden.CerrarApp(null)
+        if (Regex("^(?:cerra|cierra|cerrar|cerrame|sali de)(?: esto| esta (?:app|aplicacion)| la (?:app|aplicacion)| eso)$").matches(s)) return Orden.CerrarApp("")
+        Regex("^(?:cerra|cierra|cerrar|cerrame|mata|sali de|salir de)(?: la (?:app|aplicacion)(?: de)?| el| la)? (.{2,30})$").find(s)?.let { m ->
+            val n = m.groupValues[1].trim()
+            if (Regex("\\b(?:puerta|ventana|sesion|conexion|compu|computadora|pc|gestos?|modo)\\b").containsMatchIn(n)) return null
+            return Orden.CerrarApp(n)
+        }
+        return null
     }
 
     /** Música: siguiente, anterior, pausa, seguir; y «poné/reproducí X (en Spotify/YouTube)». */

@@ -245,7 +245,22 @@ object Acciones {
             Musica.tecla(ctx, when (o.accion) {
                 "siguiente" -> Musica.Tecla.SIGUIENTE; "anterior" -> Musica.Tecla.ANTERIOR
                 "pausa" -> Musica.Tecla.PAUSA; else -> Musica.Tecla.SEGUIR
-            }); ""
+            })
+            // «Poné música» sin nada pausado para seguir: se abre la app de música y se le da play.
+            if (o.accion == "seguir") Thread {
+                Thread.sleep(1500)
+                if (!Musica.sonando(ctx) && puedeAbrir(ctx)) Musica.abrirYReproducir(ctx)
+            }.start()
+            ""
+        }
+        is Orden.CerrarApp -> cerrar(ctx, o.nombre)
+        is Orden.Inicio -> {
+            if (!puedeAbrir(ctx)) SIN_PERMISO
+            else {
+                ctx.startActivity(if (o.jarvis) Intent(ctx, com.jarvis.asistente.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    else Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                ""
+            }
         }
         is Orden.MusicaBuscar -> musicaBuscar(ctx, o)
         is Orden.Tele -> tele(ctx, o)
@@ -397,17 +412,49 @@ object Acciones {
         return "$dia a ${horaHablada(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))}"
     }
 
-    private fun abrir(ctx: Context, nombre: String): String {
-        if (!puedeAbrir(ctx)) return SIN_PERMISO
+    /** App instalada cuyo nombre se parece a [nombre]. */
+    private fun buscarApp(ctx: Context, nombre: String): android.content.pm.ResolveInfo? {
         val pm = ctx.packageManager
         val buscado = Interprete.normalizar(nombre).replace(" ", "")
         val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
             .map { it to Interprete.normalizar(it.loadLabel(pm).toString()).replace(" ", "") }
-        val elegida = apps.firstOrNull { it.second == buscado }
+        return (apps.firstOrNull { it.second == buscado }
             ?: apps.filter { it.second.startsWith(buscado) || buscado.startsWith(it.second) }.minByOrNull { it.second.length }
-            ?: apps.filter { it.second.contains(buscado) }.minByOrNull { it.second.length }
-            ?: return "No encontré esa aplicación, señor."
-        val info = elegida.first.activityInfo
+            ?: apps.filter { it.second.contains(buscado) }.minByOrNull { it.second.length })?.first
+    }
+
+    /**
+     * Cerrar apps sin accesibilidad: se va a la pantalla de inicio (la app queda en segundo plano) y se le pide a
+     * Android que la saque de la memoria. La música se pausa antes, porque mientras suena Android no la deja cerrar.
+     * No la quita de la lista de recientes: eso solo lo puede hacer el señor o una app con accesibilidad.
+     */
+    private fun cerrar(ctx: Context, nombre: String?): String {
+        if (!puedeAbrir(ctx)) return SIN_PERMISO
+        val pm = ctx.packageManager
+        val paquetes: List<String> = when {
+            nombre == null -> pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                .map { it.activityInfo.packageName }.distinct().filter { it != ctx.packageName }
+            nombre.isEmpty() -> listOfNotNull(ultimaAbierta)
+            else -> listOf((buscarApp(ctx, nombre) ?: return "No encontré esa aplicación, señor.").activityInfo.packageName)
+        }
+        if (paquetes.any { it in setOf(Musica.SPOTIFY, Musica.YT_MUSIC, Musica.YOUTUBE) } && Musica.sonando(ctx)) Musica.tecla(ctx, Musica.Tecla.PAUSA)
+        ctx.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Thread.sleep(800)
+        val am = ctx.getSystemService(android.app.ActivityManager::class.java)
+        var n = 0
+        for (p in paquetes) try { am.killBackgroundProcesses(p); n++ } catch (_: Exception) {}
+        Registro.anotar(ctx, PARTE, "cerrar app: ${if (nombre == null) "todas ($n)" else "1"}")
+        return ""
+    }
+
+    @Volatile private var ultimaAbierta: String? = null
+
+    private fun abrir(ctx: Context, nombre: String): String {
+        if (!puedeAbrir(ctx)) return SIN_PERMISO
+        val pm = ctx.packageManager
+        val elegida = buscarApp(ctx, nombre) ?: return "No encontré esa aplicación, señor."
+        val info = elegida.activityInfo
+        ultimaAbierta = info.packageName
         if (info.packageName == ctx.packageName) return "Ya estoy abierto, señor."
         val i = pm.getLaunchIntentForPackage(info.packageName) ?: return "No puedo abrir esa aplicación, señor."
         ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -421,6 +468,11 @@ object Acciones {
         val pedida = Musica.paqueteDe(o.app)
         if (pedida != null && !Musica.instalada(ctx, pedida)) return "No encuentro ${o.app} en el teléfono, señor."
         val usada = Musica.buscar(ctx, o.busqueda, o.app) ?: return "No tengo Spotify ni YouTube para buscar música, señor."
+        // A veces la app abre el resultado pero no arranca sola: si a los 4 s no suena nada, se le da play.
+        if (usada != Musica.YOUTUBE) Thread {
+            Thread.sleep(4000)
+            if (!Musica.sonando(ctx)) { Musica.tecla(ctx, Musica.Tecla.SEGUIR); Registro.anotar(ctx, PARTE, "buscar música: no arrancó sola, le di play") }
+        }.start()
         Registro.anotar(ctx, PARTE, "buscar música: enviada a ${when (usada) { Musica.SPOTIFY -> "Spotify"; Musica.YT_MUSIC -> "YouTube Music"; else -> "YouTube" }}")
         return ""
     }
