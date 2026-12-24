@@ -12,6 +12,9 @@ class Recorte(private val bloques: Int = 20) {
         while (cola.size > bloques) cola.removeFirst()
     }
 
+    fun bloquesGuardados(): List<ShortArray> = cola.toList()
+    fun vaciar() = cola.clear()
+
     fun audio(): ShortArray {
         val r = ShortArray(cola.sumOf { it.size })
         var p = 0

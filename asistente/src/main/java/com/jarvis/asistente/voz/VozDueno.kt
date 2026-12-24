@@ -84,6 +84,9 @@ object VozDueno {
         return Resultado(if (s >= UMBRAL_ORDEN + sensibilidad(ctx).ajuste) Quien.SI else Quien.NO, s)
     }
 
+    /** ¿Tiene voz suficiente para compararla? */
+    fun alcanza(audio: ShortArray) = Recorte.soloVoz(audio).size >= VOZ_MINIMA
+
     /** Huella de voz de un audio de 16 kHz, o null si hay muy poca voz o el modelo falla. */
     @Synchronized
     fun huella(ctx: Context, audio: ShortArray): FloatArray? {
