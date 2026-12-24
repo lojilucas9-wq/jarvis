@@ -178,6 +178,11 @@ class PaginaAjustes(private val a: MainActivity) {
             pz.filaLista("Cómo funciona", "«Solo al hablar»: «Jarvis» lo oye el teléfono y la charla sigue por el auricular. «Siempre»: también «Jarvis» por el auricular, pero la música suena como una llamada mientras esté conectado.",
                 null, ultimo = true))
 
+        pz.grupo(col, "Gestos con la mano",
+            pz.filaLista("Siempre listos", "Con la computadora emparejada, al desbloquear la cámara de adelante mira su mano: palma → puño agarra lo que tiene abierto, abrir la mano lo suelta en la PC. Se apaga con la pantalla. Gasta batería y muestra el punto verde de cámara.",
+                pz.Interruptor(com.jarvis.asistente.gestos.GestosService.siempreListos(a), "Gestos siempre listos") { si ->
+                    com.jarvis.asistente.gestos.GestosService.setSiempreListos(a, si); a.refrescar() }, ultimo = true))
+
         pz.grupo(col, "Escucha continua",
             pz.filaLista("Sin repetir «Jarvis»", "Después del primer «Jarvis» sigue atento hasta que lo apague. Sin «Jarvis» solo hace órdenes claras; con música sonando vuelve a pedirlo. Gasta más batería.",
                 pz.Interruptor(com.jarvis.asistente.servicio.JarvisService.continua(a), "Escucha continua") { si ->

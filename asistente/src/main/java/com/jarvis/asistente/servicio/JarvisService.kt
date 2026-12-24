@@ -125,6 +125,10 @@ class JarvisService : Service() {
         if (despertarAhora) handler.postDelayed({ rutinaDespertar(esRespaldo) }, 300)
         if (atenderYa) handler.postDelayed({ atenderBoton() }, 300)
         registerReceiver(alCargar, android.content.IntentFilter(Intent.ACTION_POWER_CONNECTED), Context.RECEIVER_NOT_EXPORTED)
+        registerReceiver(pantallaGestos, android.content.IntentFilter().apply { addAction(Intent.ACTION_USER_PRESENT); addAction(Intent.ACTION_SCREEN_OFF) }, Context.RECEIVER_NOT_EXPORTED)
+        // Si ya está desbloqueado al encender JARVIS, los gestos quedan listos enseguida.
+        if (!getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked &&
+            getSystemService(android.os.PowerManager::class.java).isInteractive) handler.postDelayed({ com.jarvis.asistente.gestos.GestosService.autoIniciar(this) }, 3_000)
         return START_NOT_STICKY
     }
 
@@ -562,6 +566,16 @@ class JarvisService : Service() {
         }
     }
 
+    /** Gestos siempre listos: cámara al desbloquear, apagada con la pantalla apagada. */
+    private val pantallaGestos = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            when (i.action) {
+                Intent.ACTION_USER_PRESENT -> com.jarvis.asistente.gestos.GestosService.autoIniciar(this@JarvisService)
+                Intent.ACTION_SCREEN_OFF -> com.jarvis.asistente.gestos.GestosService.terminar(this@JarvisService)
+            }
+        }
+    }
+
     private val alCargar = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             com.jarvis.asistente.rutinas.Rutinas.lista(this@JarvisService).filter { it.cuando == com.jarvis.asistente.rutinas.Cuando.CARGA }
@@ -852,6 +866,7 @@ class JarvisService : Service() {
         if (activo && Vigia.debeEscuchar(this)) Registro.anotar(this, parte, "Se cerró sin que la apagaran (lo cerró el sistema)")
         comentarios?.detener(); comentarios = null
         try { unregisterReceiver(alCargar) } catch (_: Exception) {}
+        try { unregisterReceiver(pantallaGestos) } catch (_: Exception) {}
         ModoDictado.actual?.abandonar()
         com.jarvis.asistente.grabar.Grabadora.terminar(this)
         com.jarvis.asistente.voz.Auricular.dejarDeVigilar(this, vigiaAuricular); vigiaAuricular = null

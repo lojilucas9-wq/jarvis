@@ -14,6 +14,12 @@ class GestosActivity : Activity() {
             Toast.makeText(this, "Falta el permiso de cámara (JARVIS › Ajustes › Permisos).", Toast.LENGTH_LONG).show()
             finish(); return
         }
+        // Gestos siempre listos: se abre un instante (invisible) solo para que Android deje usar la cámara
+        // en segundo plano, y sin pedir captura de pantalla (la imagen de respaldo la da el asistente).
+        if (intent.getBooleanExtra(GestosService.EXTRA_AUTO, false)) {
+            try { startForegroundService(Intent(this, GestosService::class.java).putExtra(GestosService.EXTRA_AUTO, true)) } catch (_: Exception) {}
+            finish(); overridePendingTransition(0, 0); return
+        }
         @Suppress("DEPRECATION")
         startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), 1)
     }

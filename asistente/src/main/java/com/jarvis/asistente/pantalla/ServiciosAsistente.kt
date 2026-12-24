@@ -26,7 +26,7 @@ class JarvisVoiceService : VoiceInteractionService() {
 
     /** Gestos: pide el contenido de la app en pantalla para «agarrarlo» con la mano. */
     fun agarrar() = Handler(Looper.getMainLooper()).post {
-        showSession(Bundle().apply { putBoolean(AGARRAR, true) }, VoiceInteractionSession.SHOW_WITH_ASSIST)
+        showSession(Bundle().apply { putBoolean(AGARRAR, true) }, VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
     }
 
     companion object {
@@ -62,13 +62,20 @@ class JarvisSession(private val ctx: Context) : VoiceInteractionSession(ctx) {
         reloj.postDelayed({ if (leyendo) { leyendo = false; hide() } }, 6_000)
     }
 
+    override fun onHandleScreenshot(screenshot: android.graphics.Bitmap?) {
+        if (com.jarvis.asistente.gestos.Agarre.alCapturar == null) return
+        com.jarvis.asistente.gestos.Agarre.captura(screenshot)
+        if (!agarrando) hide()
+    }
+
     override fun onHandleAssist(state: AssistState) {
         if (agarrando) {
             if (!state.isFocused) return
             agarrando = false
             reloj.removeCallbacksAndMessages(null)
             com.jarvis.asistente.gestos.Agarre.entregar(ctx, state)
-            hide()
+            // La imagen de la pantalla puede llegar un poco después: se espera hasta 1,5 s antes de cerrar.
+            if (com.jarvis.asistente.gestos.Agarre.alCapturar == null) hide() else reloj.postDelayed({ hide() }, 1_500)
             return
         }
         if (!leyendo) return

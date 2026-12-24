@@ -21,6 +21,17 @@ sealed class Agarre(val descripcion: String) {
 
     companion object {
         @Volatile private var esperando: ((Agarre?) -> Unit)? = null
+        /** Imagen de la pantalla que da el asistente (respaldo cuando no hay captura propia ni contenido real). */
+        @Volatile var alCapturar: ((ByteArray) -> Unit)? = null
+
+        fun captura(bmp: android.graphics.Bitmap?) {
+            val cb = alCapturar ?: return
+            alCapturar = null
+            if (bmp == null) return
+            val o = java.io.ByteArrayOutputStream()
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, o)
+            cb(o.toByteArray())
+        }
 
         /** Pide a Android el contenido de la app en pantalla. Responde con null si JARVIS no es el asistente o la app no comparte nada. */
         fun pedir(ctx: Context, alTerminar: (Agarre?) -> Unit) {

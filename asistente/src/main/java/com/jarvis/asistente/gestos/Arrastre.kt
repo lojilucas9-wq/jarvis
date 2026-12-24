@@ -57,6 +57,15 @@ class Arrastre(private val ctx: Context) {
 
     fun texto(t: String) = main.post { etiqueta?.text = t }
 
+    /** Llegó la imagen de la pantalla después de mostrar la tarjeta: se rehace con la imagen y el mismo texto. */
+    fun imagen(jpeg: ByteArray) = main.post {
+        val v = vista ?: return@post
+        val t = etiqueta?.text?.toString() ?: ""
+        val p = params
+        mostrar(jpeg, t)
+        main.post { val q = params; if (p != null && q != null) { q.x = p.x; q.y = p.y; try { wm.updateViewLayout(vista, q) } catch (_: Exception) {} } }
+    }
+
     /** [x], [y] normalizados (0–1) de la palma, ya como se ve en la pantalla. */
     fun mover(x: Float, y: Float) = main.post {
         val v = vista ?: return@post; val p = params ?: return@post

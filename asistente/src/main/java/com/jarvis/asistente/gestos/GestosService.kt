@@ -74,6 +74,8 @@ class GestosService : Service() {
     @Volatile private var soltarAlLlegar = false
     private val arrastre by lazy { Arrastre(this) }
     private var procesando = false
+    private var auto = false
+    @Volatile private var manoVista = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -81,11 +83,14 @@ class GestosService : Service() {
         if (intent?.action == ACCION_TERMINAR) { stopSelf(); return START_NOT_STICKY }
         val codigo = intent?.getIntExtra(EXTRA_CODIGO, 0) ?: 0
         val datos: Intent? = intent?.getParcelableExtra(EXTRA_DATOS, Intent::class.java)
-        if (activo || codigo != Activity.RESULT_OK || datos == null) { if (!activo) stopSelf(); return START_NOT_STICKY }
+        auto = intent?.getBooleanExtra(EXTRA_AUTO, false) == true
+        val conCaptura = codigo == Activity.RESULT_OK && datos != null
+        if (activo || (!auto && !conCaptura)) { if (!activo) stopSelf(); return START_NOT_STICKY }
         crearCanal()
         try {
-            startForeground(NOTIF, notificacion("Muestre la palma y ciérrela para agarrar la pantalla"),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            startForeground(NOTIF, notificacion("Muestre la palma y ciérrela para agarrar lo que tiene abierto"),
+                if (conCaptura) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                else ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
         } catch (e: Exception) {
             Registro.anotar(this, parte, "ERROR al encender: ${e.javaClass.simpleName}: ${e.message}"); stopSelf(); return START_NOT_STICKY
         }
@@ -93,19 +98,20 @@ class GestosService : Service() {
         hilo = HandlerThread("jarvis-gestos").also { it.start(); bg = Handler(it.looper) }
         bg?.post {
             try {
-                iniciarPantalla(codigo, datos)
+                if (conCaptura) iniciarPantalla(codigo, datos!!)
                 manos = HandLandmarker.createFromOptions(this, HandLandmarker.HandLandmarkerOptions.builder()
                     .setBaseOptions(BaseOptions.builder().setModelAssetPath("modelos_mano/hand_landmarker.task").setDelegate(Delegate.CPU).build())
                     .setRunningMode(RunningMode.VIDEO).setNumHands(1)
                     .setMinHandDetectionConfidence(0.5f).setMinTrackingConfidence(0.5f).build())
                 iniciarCamara()
-                Registro.anotar(this, parte, "Gestos ENCENDIDOS")
+                Registro.anotar(this, parte, if (auto) "Gestos siempre listos: cámara encendida" else "Gestos ENCENDIDOS")
             } catch (e: Throwable) {
                 Registro.anotar(this, parte, "ERROR al preparar: ${e.javaClass.simpleName}: ${e.message}")
-                main.post { Toast.makeText(this, "No se pudieron encender los gestos.", Toast.LENGTH_LONG).show(); stopSelf() }
+                main.post { if (!auto) Toast.makeText(this, "No se pudieron encender los gestos.", Toast.LENGTH_LONG).show(); stopSelf() }
             }
         }
-        main.postDelayed({ Registro.anotar(this, parte, "Gestos apagados solos (10 minutos)"); stopSelf() }, 10 * 60_000L)
+        // Con «modo gestos» por voz se apaga a los 10 minutos; en «siempre listos» se apaga al apagar la pantalla.
+        if (!auto) main.postDelayed({ Registro.anotar(this, parte, "Gestos apagados solos (10 minutos)"); stopSelf() }, 10 * 60_000L)
         return START_NOT_STICKY
     }
 
@@ -175,7 +181,8 @@ class GestosService : Service() {
                         override fun onConfigureFailed(s: CameraCaptureSession) { main.post { stopSelf() } }
                     }))
             }
-            override fun onDisconnected(d: CameraDevice) { d.close(); camara = null }
+            // Otra app tomó la cámara (la de fotos, una videollamada): los gestos se apartan y vuelven al próximo desbloqueo.
+            override fun onDisconnected(d: CameraDevice) { d.close(); camara = null; main.post { stopSelf() } }
             override fun onError(d: CameraDevice, error: Int) { d.close(); camara = null; Registro.anotar(this@GestosService, parte, "ERROR de cámara $error") }
         }, bg)
     }
@@ -184,12 +191,14 @@ class GestosService : Service() {
 
     private fun analizar(img: Image) {
         val ahora = System.currentTimeMillis()
-        if (ahora - ultimoCuadro < 90) return
+        // Sin mano a la vista se mira ~6 veces por segundo (gasta menos); con mano, ~11.
+        if (ahora - ultimoCuadro < (if (manoVista) 90 else 160)) return
         ultimoCuadro = ahora
         val bmp = Yuv.aBitmap(img)
         val res = manos?.detectForVideo(BitmapImageBuilder(bmp).build(),
             ImageProcessingOptions.builder().setRotationDegrees(rotacion).build(), ahora) ?: return
         val puntos = res.landmarks().firstOrNull()?.map { floatArrayOf(it.x(), it.y()) }
+        manoVista = puntos != null
         val evento = gesto.paso(puntos, ahora)
         // Mientras el puño está cerrado, la tarjeta sigue a la palma (punto 9). La cámara de adelante se ve en espejo.
         if (enMano != null && puntos != null && puntos.size > 9) arrastre.mover(1f - puntos[9][0], puntos[9][1])
@@ -201,6 +210,7 @@ class GestosService : Service() {
                 arrastre.mostrar(enMano?.takeIf { it.isNotEmpty() }, "Agarrando…")
                 refrescar("✊ Agarrado. Abra la mano para soltarlo en la computadora")
                 // Se pregunta a la app en pantalla qué tiene abierto; mientras tanto la captura queda de respaldo.
+                Agarre.alCapturar = { jpeg -> if (enMano?.isEmpty() == true) { enMano = jpeg; arrastre.imagen(jpeg) } }
                 Agarre.pedir(this) { a ->
                     agarre = a
                     arrastre.texto(a?.descripcion ?: "Captura de pantalla")
@@ -286,6 +296,26 @@ class GestosService : Service() {
         const val ACCION_TERMINAR = "com.jarvis.asistente.GESTOS_TERMINAR"
         const val EXTRA_CODIGO = "codigo"
         const val EXTRA_DATOS = "datos"
+        const val EXTRA_AUTO = "auto"
+
+        fun siempreListos(ctx: Context) = ctx.getSharedPreferences("ajustes", Context.MODE_PRIVATE).getBoolean("gestos_auto", true)
+        fun setSiempreListos(ctx: Context, si: Boolean) {
+            ctx.getSharedPreferences("ajustes", Context.MODE_PRIVATE).edit().putBoolean("gestos_auto", si).apply()
+            if (si) autoIniciar(ctx) else terminar(ctx)
+        }
+
+        /** Gestos sin decir nada: al desbloquear el teléfono, si hay una computadora emparejada, la cámara queda mirando. */
+        fun autoIniciar(ctx: Context) {
+            if (activo || !siempreListos(ctx)) return
+            if (Puente.emparejados(ctx) == 0) return
+            if (ctx.checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+            if (!android.provider.Settings.canDrawOverlays(ctx)) return
+            if (!Puente.encendido) Puente.encender(ctx)
+            try {
+                ctx.startActivity(Intent(ctx, GestosActivity::class.java).putExtra(EXTRA_AUTO, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_NO_HISTORY))
+            } catch (e: Exception) { Registro.anotar(ctx, "Gestos", "No pude encender los gestos solos: ${e.javaClass.simpleName}") }
+        }
         @Volatile var activo = false; private set
 
         fun terminar(ctx: Context) { if (activo) ctx.startService(Intent(ctx, GestosService::class.java).setAction(ACCION_TERMINAR)) }
