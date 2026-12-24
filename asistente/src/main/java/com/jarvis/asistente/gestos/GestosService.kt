@@ -152,7 +152,9 @@ class GestosService : Service() {
         val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT }
             ?: cm.cameraIdList.first()
         val ch = cm.getCameraCharacteristics(id)
-        rotacion = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 270
+        // MediaPipe gira la imagen en sentido contrario al de la orientación del sensor: con 270 quedaba
+        // dada vuelta (la tarjeta se movía al revés de la mano). 360 − sensor la deja derecha.
+        rotacion = (360 - (ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 270)) % 360
         val tam = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!.getOutputSizes(ImageFormat.YUV_420_888)
             .filter { it.width <= 640 }.maxByOrNull { it.width * it.height } ?: Size(640, 480)
         lectorCamara = ImageReader.newInstance(tam.width, tam.height, ImageFormat.YUV_420_888, 2).also { r ->
@@ -204,21 +206,26 @@ class GestosService : Service() {
         if (enMano != null && puntos != null && puntos.size > 9) arrastre.mover(1f - puntos[9][0], puntos[9][1])
         when (evento) {
             Gesto.Evento.AGARRAR -> {
+                Registro.anotar(this, parte, "Puño: agarrar")
                 enMano = capturarPantalla() ?: ByteArray(0)
                 agarre = null; soltarAlLlegar = false
                 vibrar(40)
-                arrastre.mostrar(enMano?.takeIf { it.isNotEmpty() }, "Agarrando…")
+                val sinAsistente = com.jarvis.asistente.pantalla.JarvisVoiceService.actual == null
+                arrastre.mostrar(enMano?.takeIf { it.isNotEmpty() }, if (sinAsistente && enMano?.isEmpty() == true) "Para llevarlo, elija a JARVIS como asistente del teléfono" else "Agarrando…")
                 refrescar("✊ Agarrado. Abra la mano para soltarlo en la computadora")
                 // Se pregunta a la app en pantalla qué tiene abierto; mientras tanto la captura queda de respaldo.
                 Agarre.alCapturar = { jpeg -> if (enMano?.isEmpty() == true) { enMano = jpeg; arrastre.imagen(jpeg) } }
                 Agarre.pedir(this) { a ->
                     agarre = a
-                    arrastre.texto(a?.descripcion ?: "Captura de pantalla")
+                    if (a != null || !sinAsistente) arrastre.texto(a?.descripcion ?: "Captura de pantalla")
                     if (soltarAlLlegar) { soltarAlLlegar = false; enviar() }
                 }
+                // Si Android no contesta en 3 s, se sigue con lo que haya (para que soltar nunca quede colgado).
+                main.postDelayed({ Agarre.cancelar() }, 3_000)
             }
             Gesto.Evento.SOLTAR -> {
                 if (enMano == null) return
+                Registro.anotar(this, parte, "Mano abierta: soltar (${if (Agarre.pendiente()) "esperando lo agarrado" else "envío ya"})")
                 vibrar(80)
                 arrastre.lanzar()
                 // Si Android todavía no contestó qué había abierto, se espera un momento.
@@ -234,6 +241,12 @@ class GestosService : Service() {
         val a = agarre
         enMano = null; agarre = null
         if (Puente.emparejados(this) == 0) { main.post { Toast.makeText(this, "Primero empareje la computadora (Ajustes › Computadora).", Toast.LENGTH_LONG).show() }; return }
+        if (a == null && datos.isEmpty()) {
+            Registro.anotar(this, parte, "Soltado sin nada: JARVIS no es el asistente o Android no dio la pantalla")
+            main.post { Toast.makeText(this, "No pude tomar nada: elija a JARVIS como asistente del teléfono (Ajustes › Apps › Apps predeterminadas › Asistente digital).", Toast.LENGTH_LONG).show() }
+            refrescar("No pude tomar nada (¿JARVIS es el asistente del teléfono?)")
+            return
+        }
         if (!Puente.encendido) Puente.encender(this)
         val hora = SimpleDateFormat("HHmmss", Locale.US).format(Date())
         val que = try {

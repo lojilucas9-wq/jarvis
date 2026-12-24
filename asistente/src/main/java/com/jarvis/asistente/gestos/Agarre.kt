@@ -43,6 +43,9 @@ sealed class Agarre(val descripcion: String) {
 
         fun pendiente() = esperando != null
 
+        /** Plazo vencido: se contesta «nada» para que el gesto siga con la imagen de respaldo. */
+        fun cancelar() { val cb = esperando ?: return; esperando = null; cb(null) }
+
         /** Lo llama la sesión del asistente cuando Android entrega (o no) el contenido. */
         fun entregar(ctx: Context, estado: VoiceInteractionSession.AssistState?) {
             val cb = esperando ?: return

@@ -33,7 +33,7 @@ class Gesto {
         if (!sosteniendo) {
             if (abierta) ultimaAbierta = ahora
             else if (puno && ahora - ultimaAbierta < 900) { sosteniendo = true; desde = ahora; return Evento.AGARRAR }
-        } else if (abiertaSeguidas >= 3) {
+        } else if (abiertaSeguidas >= 2) {
             sosteniendo = false; ultimaAbierta = 0; abiertaSeguidas = 0
             return Evento.SOLTAR
         }
