@@ -133,7 +133,11 @@ function mostrarItem(it) {
   const vacio = lista.querySelector(".vacio"); if (vacio) vacio.remove();
   const d = document.createElement("div"); d.className = "item";
   const meta = document.createElement("div"); meta.className = "meta";
-  if (it.tipo === "texto") {
+  if (it.tipo === "enlace") {
+    meta.textContent = "Página (gesto) · " + hora(it.cuando);
+    const a = document.createElement("a"); a.textContent = it.nombre || it.texto; a.href = it.texto; a.target = "_blank"; a.rel = "noopener";
+    d.append(meta, a);
+  } else if (it.tipo === "texto") {
     meta.textContent = "Texto · " + hora(it.cuando);
     const pre = document.createElement("pre"); pre.textContent = it.texto;
     const b = document.createElement("button"); b.className = "borde"; b.textContent = "Copiar"; b.style.marginTop = "8px";

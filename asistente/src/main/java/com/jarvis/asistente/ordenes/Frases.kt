@@ -109,7 +109,7 @@ object Frases {
             "Auriculares conectados, señor. Lo escucho por aquí.", "Conexión con la computadora cerrada, señor.",
             "Señor, le llegó un archivo desde la computadora.", "Señor, le llegó un texto desde la computadora.",
             "Listo, señor. Le llegará cuando abra la página en la computadora.",
-            "Gestos apagados, señor.", "Acepte el aviso de captura, señor, y muéstreme la mano.")).distinct()
+            "Gestos apagados, señor.", "Acepte el aviso de captura, señor, y muéstreme la mano.", "Acepte el aviso de captura, señor. Para llevar lo que tiene abierto y no solo una foto, elíjame como asistente del teléfono.")).distinct()
 
     val SALUDOS_DEL_MOMENTO = listOf("Buenos días, señor.", "Buenas tardes, señor.", "Buenas noches, señor.")
 }

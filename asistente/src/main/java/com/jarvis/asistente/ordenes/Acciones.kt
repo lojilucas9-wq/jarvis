@@ -226,7 +226,9 @@ object Acciones {
             else {
                 if (!com.jarvis.asistente.puente.Puente.encendido) com.jarvis.asistente.puente.Puente.encender(ctx)
                 ctx.startActivity(Intent(ctx, com.jarvis.asistente.gestos.GestosActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                "Acepte el aviso de captura, señor, y muéstreme la mano."
+                if (com.jarvis.asistente.pantalla.JarvisVoiceService.actual == null)
+                    "Acepte el aviso de captura, señor. Para llevar lo que tiene abierto y no solo una foto, elíjame como asistente del teléfono."
+                else "Acepte el aviso de captura, señor, y muéstreme la mano."
             }
         Orden.QueRecuerdas -> {
             val d = Memoria.datos(ctx)

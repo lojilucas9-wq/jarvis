@@ -24,8 +24,14 @@ class JarvisVoiceService : VoiceInteractionService() {
         showSession(Bundle().apply { putBoolean(LEER, true) }, VoiceInteractionSession.SHOW_WITH_ASSIST)
     }
 
+    /** Gestos: pide el contenido de la app en pantalla para «agarrarlo» con la mano. */
+    fun agarrar() = Handler(Looper.getMainLooper()).post {
+        showSession(Bundle().apply { putBoolean(AGARRAR, true) }, VoiceInteractionSession.SHOW_WITH_ASSIST)
+    }
+
     companion object {
         const val LEER = "jarvis_leer"
+        const val AGARRAR = "jarvis_agarrar"
         @Volatile var actual: JarvisVoiceService? = null; private set
     }
 }
@@ -37,12 +43,19 @@ class JarvisSessionService : VoiceInteractionSessionService() {
 /** Sesión sin ventana: lee la pantalla si se la pidieron por voz; con el botón, JARVIS se pone a escuchar. */
 class JarvisSession(private val ctx: Context) : VoiceInteractionSession(ctx) {
     private var leyendo = false
+    private var agarrando = false
     private val reloj = Handler(Looper.getMainLooper())
 
     override fun onPrepareShow(args: Bundle?, showFlags: Int) { super.onPrepareShow(args, showFlags); setUiEnabled(false) }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        agarrando = args?.getBoolean(JarvisVoiceService.AGARRAR) == true
+        if (agarrando) {
+            // Si la app no comparte nada en 2,5 s, el gesto sigue con la captura de pantalla.
+            reloj.postDelayed({ if (agarrando) { agarrando = false; com.jarvis.asistente.gestos.Agarre.entregar(ctx, null); hide() } }, 2_500)
+            return
+        }
         leyendo = args?.getBoolean(JarvisVoiceService.LEER) == true
         if (!leyendo) { JarvisService.atenderAhora(ctx); hide(); return }
         // Si Android no manda nada, la sesión no queda abierta.
@@ -50,6 +63,14 @@ class JarvisSession(private val ctx: Context) : VoiceInteractionSession(ctx) {
     }
 
     override fun onHandleAssist(state: AssistState) {
+        if (agarrando) {
+            if (!state.isFocused) return
+            agarrando = false
+            reloj.removeCallbacksAndMessages(null)
+            com.jarvis.asistente.gestos.Agarre.entregar(ctx, state)
+            hide()
+            return
+        }
         if (!leyendo) return
         // Con pantalla dividida llega una por app: se usa la que tiene el foco.
         if (!state.isFocused) return

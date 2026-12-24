@@ -69,6 +69,10 @@ class GestosService : Service() {
     private var rotacion = 270
     private val gesto = Gesto()
     private var enMano: ByteArray? = null
+    /** Lo real que está abierto (página, archivo, texto), si la app lo compartió con JARVIS como asistente. */
+    @Volatile private var agarre: Agarre? = null
+    @Volatile private var soltarAlLlegar = false
+    private val arrastre by lazy { Arrastre(this) }
     private var procesando = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -186,29 +190,57 @@ class GestosService : Service() {
         val res = manos?.detectForVideo(BitmapImageBuilder(bmp).build(),
             ImageProcessingOptions.builder().setRotationDegrees(rotacion).build(), ahora) ?: return
         val puntos = res.landmarks().firstOrNull()?.map { floatArrayOf(it.x(), it.y()) }
-        when (gesto.paso(puntos, ahora)) {
+        val evento = gesto.paso(puntos, ahora)
+        // Mientras el puño está cerrado, la tarjeta sigue a la palma (punto 9). La cámara de adelante se ve en espejo.
+        if (enMano != null && puntos != null && puntos.size > 9) arrastre.mover(1f - puntos[9][0], puntos[9][1])
+        when (evento) {
             Gesto.Evento.AGARRAR -> {
-                enMano = capturarPantalla()
-                if (enMano != null) { vibrar(40); refrescar("✊ Agarrado. Abra la mano para soltarlo en la computadora") }
+                enMano = capturarPantalla() ?: ByteArray(0)
+                agarre = null; soltarAlLlegar = false
+                vibrar(40)
+                arrastre.mostrar(enMano?.takeIf { it.isNotEmpty() }, "Agarrando…")
+                refrescar("✊ Agarrado. Abra la mano para soltarlo en la computadora")
+                // Se pregunta a la app en pantalla qué tiene abierto; mientras tanto la captura queda de respaldo.
+                Agarre.pedir(this) { a ->
+                    agarre = a
+                    arrastre.texto(a?.descripcion ?: "Captura de pantalla")
+                    if (soltarAlLlegar) { soltarAlLlegar = false; enviar() }
+                }
             }
             Gesto.Evento.SOLTAR -> {
-                val datos = enMano ?: return
-                enMano = null
+                if (enMano == null) return
                 vibrar(80)
-                soltar(datos)
+                arrastre.lanzar()
+                // Si Android todavía no contestó qué había abierto, se espera un momento.
+                if (Agarre.pendiente()) soltarAlLlegar = true else enviar()
             }
-            Gesto.Evento.VENCIDO -> { enMano = null; refrescar("Soltado sin enviar (pasaron 20 s)") }
+            Gesto.Evento.VENCIDO -> { enMano = null; agarre = null; arrastre.quitar(); refrescar("Soltado sin enviar (pasaron 20 s)") }
             null -> {}
         }
     }
 
-    private fun soltar(datos: ByteArray) {
+    private fun enviar() {
+        val datos = enMano ?: return
+        val a = agarre
+        enMano = null; agarre = null
         if (Puente.emparejados(this) == 0) { main.post { Toast.makeText(this, "Primero empareje la computadora (Ajustes › Computadora).", Toast.LENGTH_LONG).show() }; return }
         if (!Puente.encendido) Puente.encender(this)
-        val nombre = "Gesto_Tel_" + SimpleDateFormat("HHmmss", Locale.US).format(Date()) + ".jpg"
-        Puente.enviarBytes(this, nombre, datos)
-        Registro.anotar(this, parte, "Pantalla soltada en la computadora (${datos.size / 1024} KB)")
-        refrescar(if (Puente.pcConectada()) "✓ Soltado en la computadora" else "Listo: aparecerá cuando abra la página en la computadora")
+        val hora = SimpleDateFormat("HHmmss", Locale.US).format(Date())
+        val que = try {
+            when (a) {
+                is Agarre.Enlace -> { Puente.enviarEnlace(a.url, a.titulo); "página" }
+                is Agarre.Texto -> { Puente.enviarTextoGesto(a.texto); "texto" }
+                is Agarre.Archivo -> if (Puente.enviarArchivo(this, a.uri, "Gesto_" + a.nombre)) "archivo" else null
+                else -> null
+            }
+        } catch (e: Exception) { Registro.anotar(this, parte, "ERROR al soltar ${a?.javaClass?.simpleName}: ${e.javaClass.simpleName}"); null }
+            ?: if (datos.isNotEmpty()) { Puente.enviarBytes(this, "Gesto_Tel_$hora.jpg", datos); "captura" } else null
+        Registro.anotar(this, parte, "Soltado en la computadora: ${que ?: "nada"}")
+        refrescar(when {
+            que == null -> "No había nada para soltar"
+            Puente.pcConectada() -> "✓ " + mapOf("página" to "Página", "texto" to "Texto", "archivo" to "Archivo", "captura" to "Captura")[que] + " en la computadora"
+            else -> "Listo: aparecerá cuando abra la página de gestos en la computadora"
+        })
     }
 
     private fun vibrar(ms: Long) = try {
@@ -231,6 +263,7 @@ class GestosService : Service() {
 
     override fun onDestroy() {
         activo = false
+        arrastre.quitar()
         main.removeCallbacksAndMessages(null)
         val h = bg
         h?.post {
