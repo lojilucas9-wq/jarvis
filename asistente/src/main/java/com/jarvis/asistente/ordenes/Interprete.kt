@@ -127,6 +127,13 @@ object Interprete {
         }
     }
 
+    /** Cómo suele escribir «Jarvis» el reconocedor en español. */
+    private const val NOMBRE = "(?:jarvis|yarvis|jarbis|yarbis|harvis|harvy|harvey|jervis|yervis|charvis|garvis|yarviz|jarviz|llarvis|travis)"
+    private val SOLO_NOMBRE = Regex("^(?:(?:hola|hey|oye|ey|che) )?$NOMBRE(?: $NOMBRE)*$")
+
+    fun nombrado(texto: String) = Regex("\\bjarvis\\b|^$NOMBRE\\b").containsMatchIn(normalizar(texto))
+    fun soloNombre(texto: String) = SOLO_NOMBRE.matches(normalizar(texto))
+
     fun interpretar(texto: String): Orden {
         // Con la tele o gente hablando, el reconocedor puede juntar ruido antes de la orden: si dijo «Jarvis»
         // en el medio, vale lo que viene después («…bla bla jarvis subí el volumen de la tele»).

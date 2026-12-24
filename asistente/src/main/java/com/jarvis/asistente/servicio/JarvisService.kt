@@ -36,6 +36,7 @@ import com.jarvis.asistente.ordenes.Riesgo
 import com.jarvis.asistente.util.Registro
 import com.jarvis.asistente.voz.Detector
 import com.jarvis.asistente.voz.Habla
+import com.jarvis.asistente.voz.NombreEnLibre
 import com.jarvis.asistente.voz.Oido
 import com.jarvis.asistente.voz.Recorte
 import com.jarvis.asistente.voz.VozDueno
@@ -67,6 +68,10 @@ class JarvisService : Service() {
     /** «Jarvis» sonó dudoso: se decide quién es con la primera orden. */
     private var dudosa = false
     private var ultimaVozSegura = 0L
+    /** Detector de «Jarvis» para la escucha continua (el otro se cierra con su micrófono). */
+    private var detectorLibre: Detector? = null
+    private var fallosLibre = 0
+    private var fallosMicrofono = 0
     private var ultimoExtrano = 0L
     private var comentarios: Comentarios? = null
     private var vigiaAuricular: android.media.AudioDeviceCallback? = null
@@ -140,11 +145,11 @@ class JarvisService : Service() {
             AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT, tam * 2)
         } catch (e: Exception) {
-            Registro.anotar(this, parte, "ERROR al abrir el micrófono: ${e.message}"); return
+            reintentarMicrofono("no se pudo abrir (${e.message})"); return
         }
         if (rec.state != AudioRecord.STATE_INITIALIZED) {
-            Registro.anotar(this, parte, "ERROR: el micrófono no se pudo inicializar (¿otra app lo usa?)")
-            rec.release(); return
+            rec.release()
+            reintentarMicrofono("no se pudo inicializar (¿otra app lo usa?)"); return
         }
         leyendo = true
         hilo = thread(name = "jarvis-microfono") {
@@ -176,6 +181,10 @@ class JarvisService : Service() {
             var detectado = false
             var soloDueno = false
             val reciente = Recorte()
+            var falla: String? = if (detector == null) "no cargó el detector" else null
+            var malas = 0
+            var mudos = 0
+            if (falla != null) leyendo = false
             var faltan = -1 // bloques que se siguen grabando tras detectar, para tener la palabra entera
             try {
                 rec.startRecording()
@@ -188,7 +197,20 @@ class JarvisService : Service() {
                         if (n <= 0) break
                         leidos += n
                     }
-                    if (leidos < buf.size) continue
+                    if (leidos < buf.size) {
+                        // El micrófono murió (otra app, cambio de audio): sin esto quedaba sordo sin avisar.
+                        if (leyendo && ++malas >= 25) { falla = "dejó de dar audio"; leyendo = false } else Thread.sleep(20)
+                        continue
+                    }
+                    malas = 0
+                    // Silencio digital exacto: Android se lo dio a otra app o lo bloqueó.
+                    if (buf.all { it.toInt() == 0 }) {
+                        if (++mudos == MUDOS_AVISO) Registro.anotar(this, parte, "Micrófono en silencio total: lo usa otra app o está bloqueado")
+                        if (mudos >= MUDOS_REABRIR) { falla = "30 s en silencio total"; leyendo = false; continue }
+                    } else {
+                        if (mudos >= MUDOS_AVISO) Registro.anotar(this, parte, "El micrófono volvió a dar audio")
+                        mudos = 0; fallosMicrofono = 0
+                    }
                     bloques++
                     if (diagBloques > 0) {
                         for (v in buf) { val a = kotlin.math.abs(v.toInt()); if (a > diagPico) diagPico = a }
@@ -217,11 +239,15 @@ class JarvisService : Service() {
                         if (soloDueno) faltan = BLOQUES_COLA else leyendo = false
                     }
                 }
+            } catch (e: Exception) {
+                falla = "${e.javaClass.simpleName}: ${e.message}"
+                leyendo = false
             } finally {
                 try { rec.stop() } catch (_: Exception) {}
                 rec.release()
                 detector?.close()
             }
+            falla?.let { m -> handler.post { hilo = null; reintentarMicrofono(m) }; return@thread }
             if (!detectado) return@thread
             val quien = if (soloDueno) VozDueno.quienLlamo(this, reciente.audio()) else null
             if (quien != null) Registro.anotar(this, parte, "Voz: ${describir(quien)}")
@@ -230,6 +256,34 @@ class JarvisService : Service() {
             }
         }
     }
+
+    /** Vuelve a abrir el micrófono si falló, cada vez con más espera (5 s, 10 s… hasta 1 min). */
+    private fun reintentarMicrofono(motivo: String) {
+        val espera = (5_000L * ++fallosMicrofono).coerceAtMost(60_000)
+        if (fallosMicrofono <= 3 || fallosMicrofono % 10 == 0)
+            Registro.anotar(this, parte, "ERROR del micrófono: $motivo; reintento en ${espera / 1000} s (falla $fallosMicrofono)")
+        handler.removeCallbacks(reabrir)
+        handler.postDelayed(reabrir, espera)
+    }
+
+    private val reabrir = Runnable { if (activo && !atendiendo && !microfonoPausado) abrirMicrofono() }
+
+    /** En la escucha continua dijo solo «Jarvis»: se corta el reconocedor y se lo atiende como siempre. */
+    private fun llamadoEnLibre(audio: ShortArray) {
+        val quien = if (VozDueno.activa(this)) VozDueno.quienLlamo(this, audio) else null
+        handler.post {
+            if (!activo || !libre) return@post
+            Registro.anotar(this, parte, "«Jarvis» detectado en la escucha continua" + (quien?.let { ". Voz: ${describir(it)}" } ?: ""))
+            detecciones++
+            oido?.cancelar()
+            if (quien?.quien == VozDueno.Quien.NO) recibirExtrano() else atender(dudosa = quien?.quien == VozDueno.Quien.DUDA)
+        }
+    }
+
+    /** Detector para la escucha continua; se carga una vez y queda. */
+    private fun nombreEnLibre(): NombreEnLibre? = try {
+        NombreEnLibre(detectorLibre ?: Detector(this).also { detectorLibre = it }) { llamadoEnLibre(it) }
+    } catch (e: Throwable) { Registro.anotar(this, parte, "ERROR al cargar el detector en la escucha continua: ${e.javaClass.simpleName}"); null }
 
     /** Después de «Jarvis»: «Sí, señor», reconocedor, respuesta en voz alta y vuelta a escuchar. */
     private fun atender(dudosa: Boolean = false) {
@@ -298,7 +352,7 @@ class JarvisService : Service() {
      * ¿La orden la dio otra persona? Si es así, la contesta (o la ignora) y devuelve true.
      * Se llama desde un hilo de trabajo. Las muy cortas («pará») valen si se lo reconoció hace poco.
      */
-    private fun esOrdenAjena(audio: ShortArray?, texto: String, eraLibre: Boolean): Boolean {
+    private fun esOrdenAjena(audio: ShortArray?, nombrado: Boolean, eraLibre: Boolean): Boolean {
         // Sin audio propio no hay con qué comparar: vale haber reconocido a quien dijo «Jarvis».
         if (audio == null || !VozDueno.activa(this)) return false
         val r = VozDueno.quienOrdeno(this, audio)
@@ -310,7 +364,6 @@ class JarvisService : Service() {
             VozDueno.Quien.DUDA -> ahora - ultimaVozSegura < VOZ_SEGURA_MS
         }
         if (propia) { handler.post { dudosa = false; abrirSesion() }; return false }
-        val nombrado = Regex("\\bjarvis\\b").containsMatchIn(Interprete.normalizar(texto))
         // En una charla de fondo no se repite el saludo a cada frase.
         val saludar = nombrado || (!eraLibre && ahora - ultimoExtrano > 60_000)
         handler.post {
@@ -335,7 +388,9 @@ class JarvisService : Service() {
         enConversacion = seguimiento
         avisarCambio()
         val o = oido ?: return
-        o.escuchar(audioPropio = VozDueno.activa(this) && VozDueno.revisaOrdenes(this)) { texto, error, ms ->
+        val propio = VozDueno.revisaOrdenes(this) && (VozDueno.activa(this) || libre)
+        val nombre = if (propio && libre) nombreEnLibre() else null
+        o.escuchar(audioPropio = propio, alOir = nombre) { texto, error, ms ->
             if (!activo || !atendiendo) return@escuchar
             if (o.fuenteFallo && VozDueno.revisaOrdenes(this)) {
                 VozDueno.setRevisaOrdenes(this, false)
@@ -349,6 +404,16 @@ class JarvisService : Service() {
                     error != android.speech.SpeechRecognizer.ERROR_NO_MATCH) {
                     fallos++
                     Registro.anotar(this, parte, "Reconocedor sin texto: ${Oido.describir(error ?: 0)} ($ms ms); sigo escuchando en silencio")
+                }
+                val callado = error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == android.speech.SpeechRecognizer.ERROR_NO_MATCH
+                fallosLibre = if (libre && !callado) fallosLibre + 1 else 0
+                if (libre && fallosLibre >= MAX_FALLOS_LIBRE) {
+                    // El reconocedor no anda: seguir así sería quedar sordo. El detector no depende de él.
+                    Registro.anotar(this, parte, "Escucha continua en pausa: el reconocedor falló $fallosLibre veces seguidas; diga «Jarvis»")
+                    fallosLibre = 0
+                    sesionAbierta = false
+                    terminarConversacion(null)
+                    return@escuchar
                 }
                 if (libre && musicaSonando()) {
                     // Con música o video sonando no se escucha libre (sería tomar ese audio como órdenes): vuelve «Jarvis».
@@ -365,6 +430,7 @@ class JarvisService : Service() {
                 terminarConversacion(null)
                 return@escuchar
             }
+            fallosLibre = 0
             frasesEntendidas++
             ultimaFrase = texto
             ultimaCharla = System.currentTimeMillis()
@@ -373,20 +439,25 @@ class JarvisService : Service() {
             avisarCambio()
             val eraLibre = libre
             val audio = o.ultimoAudio
+            if (eraLibre && Interprete.soloNombre(texto)) {
+                // Dijo solo «Jarvis» (aunque el reconocedor lo haya escrito a su manera).
+                if (audio != null) thread(name = "jarvis-nombre") { llamadoEnLibre(audio) } else atender()
+                return@escuchar
+            }
             thread(name = "jarvis-accion") {
                 // Una frase puede traer varias órdenes (o el nombre de una rutina): la última sigue el camino de siempre.
                 val todas = Cadena.ordenes(this, texto)
                 var orden = todas.last()
                 if (eraLibre) {
                     // Sin «Jarvis» de por medio puede ser una charla con otra persona o la tele: solo órdenes claras.
-                    val nombrado = Regex("\\bjarvis\\b").containsMatchIn(Interprete.normalizar(texto))
+                    val nombrado = nombre?.nombrado == true || Interprete.nombrado(texto)
                     val ignorar = !nombrado && (orden is Orden.Desconocida || orden is Orden.Consultar || orden is Orden.Despedida || orden is Orden.Cancelar)
                     if (ignorar) {
                         handler.post { Registro.anotar(this, parte, "Escucha continua: frase sin orden, ignorada"); escucharOrden(true) }
                         return@thread
                     }
                 }
-                if (esOrdenAjena(audio, texto, eraLibre)) return@thread
+                if (esOrdenAjena(audio, nombre?.nombrado == true || Interprete.nombrado(texto), eraLibre)) return@thread
                 if (eraLibre) {
                     handler.post { libre = false }
                 }
@@ -877,6 +948,7 @@ class JarvisService : Service() {
         pitido?.release(); pitido = null
         Habla.liberar()
         thread(name = "jarvis-voz-fin") { VozDueno.liberar() }
+        detectorLibre?.let { d -> thread { Thread.sleep(500); synchronized(d) { d.close() } } }; detectorLibre = null
         handler.removeCallbacks(revisarCerebro)
         thread(name = "jarvis-cerebro-fin") { Cerebro.liberar() }
         activo = false
@@ -896,6 +968,10 @@ class JarvisService : Service() {
         const val LATIDO_MS = 60 * 60_000L
         /** Bloques de 80 ms que se graban después de detectar «Jarvis», para reconocer la voz con la palabra entera. */
         const val BLOQUES_COLA = 2
+        /** Bloques de 80 ms en silencio total: 5 s para anotarlo, 30 s para reabrir el micrófono. */
+        const val MUDOS_AVISO = 62
+        const val MUDOS_REABRIR = 375
+        const val MAX_FALLOS_LIBRE = 4
         /** Una orden muy corta vale si la voz del señor se reconoció hace menos que esto. */
         const val VOZ_SEGURA_MS = 30_000L
 

@@ -29,9 +29,10 @@ class Oido(private val ctx: Context) {
      * Resultado: texto entendido (o null) y código de error de Android (o null).
      * Con [audioPropio], JARVIS graba y le pasa el audio al reconocedor (para saber quién habló);
      * [grabado] reemplaza al micrófono en la prueba de esa función.
+     * [alOir] recibe ese audio en vivo, solo si es audio propio.
      * [dictado] deja pausas más largas y pide puntuación al reconocedor (si la ofrece).
      */
-    fun escuchar(audioPropio: Boolean = false, grabado: ShortArray? = null, dictado: Boolean = false,
+    fun escuchar(audioPropio: Boolean = false, grabado: ShortArray? = null, dictado: Boolean = false, alOir: ((ShortArray) -> Unit)? = null,
                  alTerminar: (texto: String?, error: Int?, ms: Long) -> Unit) {
         cancelar()
         val silencio = if (dictado) SILENCIO_DICTADO_MS else SILENCIO_MS
@@ -89,7 +90,7 @@ class Oido(private val ctx: Context) {
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         val f = if ((audioPropio && !fuenteFallo) || grabado != null)
-            try { FuenteAudio(ctx, grabado).also { fuente = it; it.empezar() } } catch (_: Exception) { null } else null
+            try { FuenteAudio(ctx, grabado, alOir).also { fuente = it; it.empezar() } } catch (_: Exception) { null } else null
         r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, IDIOMA)
