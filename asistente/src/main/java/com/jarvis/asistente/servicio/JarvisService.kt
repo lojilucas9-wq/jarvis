@@ -117,7 +117,7 @@ class JarvisService : Service() {
         libre = false
         dudosa = false
         oido = Oido(this)
-        pitido = try { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) } catch (_: Exception) { null }
+        pitido = try { ToneGenerator(AudioManager.STREAM_MUSIC, 70) } catch (_: Exception) { null }
         abrirMicrofono()
         Registro.anotar(this, parte, "ENCENDIDA. ${bateria()}")
         Vigia.encendida(this)
@@ -309,7 +309,7 @@ class JarvisService : Service() {
             if (com.jarvis.asistente.voz.Auricular.corresponde(this, enConversacion = true)) com.jarvis.asistente.voz.Auricular.abrir(this)
             Habla.asegurarVolumen(this)
             val dijo = try {
-                if (largo) Habla.preparada(Frases.saludoDelMomento()) else Habla.saludo()
+                (largo && Habla.preparada(Frases.saludoDelMomento())) || Habla.saludo()
             } catch (_: Exception) { false }
             if (!dijo) { pitido?.startTone(ToneGenerator.TONE_PROP_BEEP, 120); Thread.sleep(150) }
             Registro.anotar(this, parte, if (dijo) "Saludo dicho en ${System.currentTimeMillis() - ahora} ms (${Habla.salida}, volumen ${Habla.volumen(this)})" else "Saludo no disponible: suena el pitido")

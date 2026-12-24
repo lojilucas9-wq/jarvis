@@ -15,7 +15,9 @@ import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import java.io.File
+import java.nio.ByteBuffer
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -32,23 +34,54 @@ object Habla {
 
     /** Respuestas a «Jarvis», con el estilo de un mayordomo británico. Cortas para no demorar. */
     val SALUDOS = listOf("Sí, señor.", "Dígame, señor.", "A sus órdenes, señor.", "¿Sí, señor?")
-    private val saludosListos = HashMap<String, Pair<FloatArray, Int>>()
+    /** Se lee sin esperar el candado de [Habla]: mientras Dave carga, un saludo pedido no debe quedar trabado. */
+    private val saludosListos = ConcurrentHashMap<String, Pair<ShortArray, Int>>()
+    /** De qué voz son los saludos listos. */
+    private var vozSaludos = ""
 
     /**
      * Genera de antemano los saludos con la voz Dave para que suenen al instante.
+     * Quedan guardados en el teléfono: la primera vez se generan (varios segundos); las siguientes se leen al momento.
      * Devuelve false si Dave no está disponible (entonces se usa el pitido).
      */
     @Synchronized
     fun prepararSaludos(ctx: Context): Boolean {
         app = ctx.applicationContext
         val todos = SALUDOS + com.jarvis.asistente.ordenes.Frases.SALUDOS_DEL_MOMENTO
-        if (todos.all { it in saludosListos }) return true
         if (!Modelos.instalado(ctx, Modelos.Modelo.VOZ_DAVE)) return false
         return try {
-            val tts = piper(ctx)
-            todos.forEach { t -> val g = tts.generate(t, sid = 0, speed = 1.0f); saludosListos[t] = g.samples to g.sampleRate }
+            val propia = VozPropia.piperActiva(ctx)
+            val voz = "${if (propia) "propia" else "dave"}-${archivoVoz(ctx, propia).lastModified()}"
+            if (voz != vozSaludos) { saludosListos.clear(); vozSaludos = voz }
+            val raiz = File(ctx.filesDir, "saludos")
+            raiz.listFiles()?.filter { it.name != voz }?.forEach { it.deleteRecursively() }
+            val carpeta = File(raiz, voz).apply { mkdirs() }
+            todos.filter { it !in saludosListos }.forEach { t ->
+                val archivo = File(carpeta, Integer.toHexString(t.hashCode()) + ".pcm")
+                saludosListos[t] = leerSaludo(archivo) ?: piper(ctx).generate(t, sid = 0, speed = 1.0f)
+                    .let { aPcm(it.samples) to it.sampleRate }.also { guardarSaludo(archivo, it) }
+            }
+            // Dave queda cargada para que la primera respuesta no demore; los saludos ya se pueden usar mientras tanto.
+            piper(ctx)
             true
         } catch (_: Throwable) { false }
+    }
+
+    /** Formato: frecuencia (4 bytes) y muestras de 16 bits. null si no está o quedó cortado. */
+    private fun leerSaludo(f: File): Pair<ShortArray, Int>? = try {
+        val b = ByteBuffer.wrap(f.readBytes())
+        val frecuencia = b.int
+        ShortArray(b.remaining() / 2).also { b.asShortBuffer().get(it) }.takeIf { it.isNotEmpty() && frecuencia > 0 }?.let { it to frecuencia }
+    } catch (_: Exception) { null }
+
+    private fun guardarSaludo(f: File, s: Pair<ShortArray, Int>) {
+        try {
+            val b = ByteBuffer.allocate(4 + s.first.size * 2).putInt(s.second)
+            b.asShortBuffer().put(s.first)
+            val parcial = File(f.path + ".tmp")
+            parcial.writeBytes(b.array())
+            parcial.renameTo(f)
+        } catch (_: Exception) {}
     }
 
     /** Contexto de la app, para saber qué voz eligió el señor. */
@@ -64,8 +97,8 @@ object Habla {
     fun saludo(): Boolean {
         app?.let { c -> if (VozPropia.activa(c)) SALUDOS.shuffled().firstNotNullOfOrNull { VozPropia.audio(c, it) }?.let { (m, f) -> reproducirPcm(m, f); return true } }
         SALUDOS.shuffled().firstNotNullOfOrNull { deGemini(it) }?.let { reproducirPcm(it, VozGemini.FRECUENCIA); return true }
-        val (m, f) = synchronized(this) { SALUDOS.mapNotNull { saludosListos[it] }.randomOrNull() } ?: return false
-        reproducir(m, f)
+        val (m, f) = SALUDOS.mapNotNull { saludosListos[it] }.randomOrNull() ?: return false
+        reproducirPcm(m, f)
         return true
     }
 
@@ -73,8 +106,8 @@ object Habla {
     fun preparada(texto: String): Boolean {
         app?.let { c -> if (VozPropia.activa(c)) VozPropia.audio(c, texto)?.let { (m, f) -> reproducirPcm(m, f); return true } }
         deGemini(texto)?.let { reproducirPcm(it, VozGemini.FRECUENCIA); return true }
-        val (m, f) = synchronized(this) { saludosListos[texto] } ?: return false
-        reproducir(m, f)
+        val (m, f) = saludosListos[texto] ?: return false
+        reproducirPcm(m, f)
         return true
     }
 
@@ -108,16 +141,19 @@ object Habla {
         val quiere = if (VozPropia.piperActiva(ctx)) "propia" else "dave"
         if (dave != null && cargada != quiere) {
             try { dave?.release() } catch (_: Throwable) {}
-            dave = null; saludosListos.clear()
+            dave = null
         }
         return dave ?: cargarDave(ctx, quiere == "propia").also { dave = it; cargada = quiere }
     }
 
+    private fun archivoVoz(ctx: Context, propia: Boolean): File =
+        (if (propia) VozPropia.dirPiper(ctx) else Modelos.dirVoz(ctx)).listFiles { f -> f.name.endsWith(".onnx") }?.firstOrNull()
+            ?: throw IllegalStateException("sin modelo de voz")
+
     private fun cargarDave(ctx: Context, propia: Boolean = false): OfflineTts {
         val d = Modelos.dirVoz(ctx)
         val dirModelo = if (propia) VozPropia.dirPiper(ctx) else d
-        val modelo = dirModelo.listFiles { f -> f.name.endsWith(".onnx") }?.firstOrNull()?.absolutePath
-            ?: throw IllegalStateException("sin modelo de voz")
+        val modelo = archivoVoz(ctx, propia).absolutePath
         // La voz propia reutiliza los datos de pronunciación (espeak-ng) que vienen con Dave.
         val mc = OfflineTtsModelConfig(
             vits = OfflineTtsVitsModelConfig(model = modelo, tokens = File(dirModelo, "tokens.txt").absolutePath,
@@ -127,7 +163,9 @@ object Habla {
     }
 
     private fun reproducir(muestras: FloatArray, frecuencia: Int) =
-        reproducirPcm(ShortArray(muestras.size) { (muestras[it].coerceIn(-1f, 1f) * 32767).toInt().toShort() }, frecuencia)
+        reproducirPcm(aPcm(muestras), frecuencia)
+
+    private fun aPcm(muestras: FloatArray) = ShortArray(muestras.size) { (muestras[it].coerceIn(-1f, 1f) * 32767).toInt().toShort() }
 
     private fun reproducirPcm(pcm: ShortArray, frecuencia: Int) {
         val t = AudioTrack.Builder()
@@ -205,7 +243,6 @@ object Habla {
     fun liberar() {
         synchronized(this) {
             dave?.release(); dave = null
-            saludosListos.clear()
             sistema?.shutdown(); sistema = null
         }
     }
