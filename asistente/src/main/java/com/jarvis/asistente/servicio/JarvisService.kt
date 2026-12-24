@@ -307,10 +307,12 @@ class JarvisService : Service() {
             val largo = ahora - ultimaCharla > 2 * 60 * 60_000L
             // Auricular Bluetooth: la charla sigue por el auricular (micrófono y voz).
             if (com.jarvis.asistente.voz.Auricular.corresponde(this, enConversacion = true)) com.jarvis.asistente.voz.Auricular.abrir(this)
+            Habla.asegurarVolumen(this)
             val dijo = try {
                 if (largo) Habla.preparada(Frases.saludoDelMomento()) else Habla.saludo()
             } catch (_: Exception) { false }
             if (!dijo) { pitido?.startTone(ToneGenerator.TONE_PROP_BEEP, 120); Thread.sleep(150) }
+            Registro.anotar(this, parte, if (dijo) "Saludo dicho en ${System.currentTimeMillis() - ahora} ms (${Habla.salida}, volumen ${Habla.volumen(this)})" else "Saludo no disponible: suena el pitido")
             ultimaCharla = ahora
             handler.post { escucharOrden(seguimiento = false) }
             // Si Dave se descargó después de encender la escucha, se preparan los saludos para la próxima.
@@ -773,7 +775,7 @@ class JarvisService : Service() {
         thread(name = "jarvis-habla") {
             val inicio = System.currentTimeMillis()
             val voz = try { Habla.decir(this, frase) } catch (e: Exception) { "error: ${e.message}" }
-            Registro.anotar(this, parte, "Respondió con voz $voz en ${System.currentTimeMillis() - inicio} ms")
+            Registro.anotar(this, parte, "Respondió con voz $voz en ${System.currentTimeMillis() - inicio} ms (${Habla.salida}, volumen ${Habla.volumen(this)})")
             handler.post { if (seguir && activo && atendiendo) escucharOrden(true) }
         }
     }
@@ -788,7 +790,7 @@ class JarvisService : Service() {
             if (frase != null) {
                 val inicio = System.currentTimeMillis()
                 val voz = try { Habla.decir(this, frase) } catch (e: Exception) { "error: ${e.message}" }
-                Registro.anotar(this, parte, "Respondió con voz $voz en ${System.currentTimeMillis() - inicio} ms")
+                Registro.anotar(this, parte, "Respondió con voz $voz en ${System.currentTimeMillis() - inicio} ms (${Habla.salida}, volumen ${Habla.volumen(this)})")
             }
             // Modo «solo al hablar»: se suelta el canal del auricular para que la música vuelva a sonar bien.
             if (!com.jarvis.asistente.voz.Auricular.corresponde(this, enConversacion = false)) com.jarvis.asistente.voz.Auricular.soltar(this)

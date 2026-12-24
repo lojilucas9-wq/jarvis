@@ -2,11 +2,14 @@ package com.jarvis.asistente.voz
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.jarvis.asistente.modelos.Modelos
+import com.jarvis.asistente.util.Registro
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
@@ -136,13 +139,47 @@ object Habla {
             t.write(pcm, 0, pcm.size)
             t.play()
             Thread.sleep(pcm.size * 1000L / frecuencia + 200)
+            // Queda anotado por dónde salió: si no se oye, el registro dice si fue el volumen, la salida o el sistema.
+            val avance = t.playbackHeadPosition
+            salida = nombreSalida(t.routedDevice) + if (avance == 0) ", NO SONÓ" else ""
             t.stop()
         } finally { t.release() }
     }
 
-    /** Con el auricular Bluetooth abierto, la voz va por el canal de llamada (si no, no se oiría en el auricular). */
+    /** Por dónde salió lo último que dijo («altavoz», «Bluetooth…»). */
+    @Volatile var salida = ""; private set
+
+    private fun nombreSalida(d: AudioDeviceInfo?) = when (d?.type) {
+        null -> "salida desconocida"
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "altavoz"
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "auricular de llamadas"
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> "Bluetooth"
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET -> "auricular con cable"
+        else -> "salida tipo ${d.type}"
+    }
+
+    /** Volumen multimedia, para el registro. */
+    fun volumen(ctx: Context): String {
+        val am = ctx.getSystemService(AudioManager::class.java)
+        return "${am.getStreamVolume(AudioManager.STREAM_MUSIC)}/${am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}"
+    }
+
+    /** Si el señor llama a JARVIS con el volumen multimedia en cero (o casi), lo sube al 40 % para que se lo oiga. */
+    fun asegurarVolumen(ctx: Context) {
+        val am = ctx.getSystemService(AudioManager::class.java)
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val antes = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (antes * 100 > max * 6) return
+        try { am.setStreamVolume(AudioManager.STREAM_MUSIC, max * 4 / 10, 0) } catch (_: Exception) {}
+        Registro.anotar(ctx, "Voz", "El volumen multimedia estaba en $antes de $max; ahora ${volumen(ctx)}")
+    }
+
+    /**
+     * Multimedia y no «asistente»: algunos sistemas le dan al asistente un volumen propio que no se ve y puede estar en cero.
+     * Con el auricular Bluetooth abierto, la voz va por el canal de llamada (si no, no se oiría en el auricular).
+     */
     private fun atributos(): AudioAttributes = AudioAttributes.Builder()
-        .setUsage(if (Auricular.abierto) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANT)
+        .setUsage(if (Auricular.abierto) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
     private fun decirSistema(ctx: Context, texto: String) {
