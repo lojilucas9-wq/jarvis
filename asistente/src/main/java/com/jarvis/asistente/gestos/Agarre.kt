@@ -24,6 +24,31 @@ sealed class Agarre(val descripcion: String) {
         /** Imagen de la pantalla que da el asistente (respaldo cuando no hay captura propia ni contenido real). */
         @Volatile var alCapturar: ((ByteArray) -> Unit)? = null
 
+        // ---- Preparado con el botón de Inicio (lo único que HyperOS deja ver: cuando el usuario abre el asistente)
+        @Volatile private var preparado: Agarre? = null
+        @Volatile private var preparadoImagen: ByteArray? = null
+        @Volatile private var preparadoEn = 0L
+
+        /** Lo llama la sesión del asistente abierta por el usuario mientras los gestos están listos. */
+        fun preparar(ctx: Context, estado: VoiceInteractionSession.AssistState) {
+            preparado = try { desde(ctx, estado.assistContent, estado.assistStructure) } catch (_: Exception) { null }
+            preparadoEn = System.currentTimeMillis()
+            Registro.anotar(ctx, "Gestos", "Preparado con Inicio: ${preparado?.javaClass?.simpleName ?: "solo la imagen"}")
+        }
+        fun prepararImagen(bmp: android.graphics.Bitmap?) {
+            if (bmp == null) return
+            val o = java.io.ByteArrayOutputStream()
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, o)
+            preparadoImagen = o.toByteArray(); preparadoEn = System.currentTimeMillis()
+        }
+        /** Lo preparado en el último minuto (se usa una sola vez). */
+        fun tomarPreparado(): Pair<Agarre?, ByteArray?>? {
+            if (System.currentTimeMillis() - preparadoEn > 60_000 || (preparado == null && preparadoImagen == null)) return null
+            val r = preparado to preparadoImagen
+            preparado = null; preparadoImagen = null; preparadoEn = 0
+            return r
+        }
+
         fun captura(bmp: android.graphics.Bitmap?) {
             val cb = alCapturar ?: return
             alCapturar = null

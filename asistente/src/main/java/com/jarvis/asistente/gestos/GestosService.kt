@@ -122,7 +122,7 @@ class GestosService : Service() {
         val p = mpm.getMediaProjection(codigo, datos) ?: throw IllegalStateException("sin permiso de captura")
         proyeccion = p
         p.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() { main.post { stopSelf() } }
+            override fun onStop() { main.post { if (auto) { proyeccion = null; Registro.anotar(this@GestosService, parte, "Captura de pantalla detenida; sigo con la cámara") } else stopSelf() } }
         }, bg)
         val m = resources.displayMetrics
         // Media resolución: alcanza para verla en la PC y gasta menos.
@@ -207,6 +207,15 @@ class GestosService : Service() {
         when (evento) {
             Gesto.Evento.AGARRAR -> {
                 Registro.anotar(this, parte, "Puño: agarrar")
+                // Si recién mantuvo Inicio, se lleva lo que Android dio en ese momento (el contenido real).
+                Agarre.tomarPreparado()?.let { (a, img) ->
+                    enMano = img ?: capturarPantalla() ?: ByteArray(0)
+                    agarre = a; soltarAlLlegar = false
+                    vibrar(40)
+                    arrastre.mostrar(enMano?.takeIf { it.isNotEmpty() }, a?.descripcion ?: "Captura de pantalla")
+                    refrescar("✊ Agarrado. Abra la mano para soltarlo en la computadora")
+                    return
+                }
                 enMano = capturarPantalla() ?: ByteArray(0)
                 agarre = null; soltarAlLlegar = false
                 vibrar(40)
@@ -244,7 +253,7 @@ class GestosService : Service() {
         if (a == null && datos.isEmpty()) {
             val esAsis = Agarre.esAsistente(this)
             Registro.anotar(this, parte, "Soltado sin nada (JARVIS asistente: ${if (esAsis) "sí" else "no"})")
-            val aviso = if (esAsis) "Android no me dejó ver esa pantalla. Revise que «Usar texto de la pantalla» y «Usar captura de pantalla» estén activados en Asistente digital."
+            val aviso = if (esAsis) "Android no me dejó ver esa pantalla. Mantenga apretado Inicio antes de cerrar el puño, o acepte «Empezar» al desbloquear para llevar la imagen."
                 else "No pude tomar nada: elija a JARVIS como asistente del teléfono (Ajustes › Apps › Apps predeterminadas › Asistente digital)."
             main.post { Toast.makeText(this, aviso, Toast.LENGTH_LONG).show() }
             refrescar(if (esAsis) "Android no me dejó ver esa pantalla" else "No pude tomar nada (¿JARVIS es el asistente del teléfono?)")

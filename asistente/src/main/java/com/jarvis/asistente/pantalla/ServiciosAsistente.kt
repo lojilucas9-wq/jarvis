@@ -44,6 +44,7 @@ class JarvisSessionService : VoiceInteractionSessionService() {
 class JarvisSession(private val ctx: Context) : VoiceInteractionSession(ctx) {
     private var leyendo = false
     private var agarrando = false
+    private var preparando = false
     private val reloj = Handler(Looper.getMainLooper())
 
     override fun onPrepareShow(args: Bundle?, showFlags: Int) { super.onPrepareShow(args, showFlags); setUiEnabled(false) }
@@ -58,12 +59,19 @@ class JarvisSession(private val ctx: Context) : VoiceInteractionSession(ctx) {
             return
         }
         leyendo = args?.getBoolean(JarvisVoiceService.LEER) == true
+        // Con los gestos listos, mantener Inicio prepara lo que hay en pantalla para llevarlo con la mano.
+        if (!leyendo && com.jarvis.asistente.gestos.GestosService.activo) {
+            preparando = true
+            reloj.postDelayed({ if (preparando) { preparando = false; hide() } }, 2_500)
+            return
+        }
         if (!leyendo) { JarvisService.atenderAhora(ctx); hide(); return }
         // Si Android no manda nada, la sesión no queda abierta.
         reloj.postDelayed({ if (leyendo) { leyendo = false; hide() } }, 6_000)
     }
 
     override fun onHandleScreenshot(screenshot: android.graphics.Bitmap?) {
+        if (preparando) { com.jarvis.asistente.gestos.Agarre.prepararImagen(screenshot); return }
         if (com.jarvis.asistente.gestos.Agarre.alCapturar == null) return
         Registro.anotar(ctx, "Gestos", "Imagen de la pantalla: ${if (screenshot == null) "Android no la dio" else "${screenshot.width}x${screenshot.height}"}")
         com.jarvis.asistente.gestos.Agarre.captura(screenshot)
@@ -71,6 +79,16 @@ class JarvisSession(private val ctx: Context) : VoiceInteractionSession(ctx) {
     }
 
     override fun onHandleAssist(state: AssistState) {
+        if (preparando) {
+            if (!state.isFocused) return
+            preparando = false
+            reloj.removeCallbacksAndMessages(null)
+            com.jarvis.asistente.gestos.Agarre.preparar(ctx, state)
+            android.widget.Toast.makeText(ctx, "Listo, señor: cierre el puño para llevarlo", android.widget.Toast.LENGTH_SHORT).show()
+            // La imagen puede llegar un instante después.
+            reloj.postDelayed({ hide() }, 1_200)
+            return
+        }
         if (agarrando) {
             if (!state.isFocused) return
             agarrando = false
