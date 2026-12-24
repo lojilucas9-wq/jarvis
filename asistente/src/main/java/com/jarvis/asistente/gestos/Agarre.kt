@@ -1,0 +1,70 @@
+package com.jarvis.asistente.gestos
+
+import android.app.assist.AssistContent
+import android.app.assist.AssistStructure
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.service.voice.VoiceInteractionSession
+import com.jarvis.asistente.pantalla.JarvisVoiceService
+import com.jarvis.asistente.util.Registro
+
+/**
+ * Lo que la mano «agarra»: la cosa real que está abierta en la pantalla, cuando la app la comparte con el
+ * asistente del teléfono (AssistContent). Si no la comparte, queda la captura de pantalla como respaldo.
+ */
+sealed class Agarre(val descripcion: String) {
+    class Enlace(val url: String, val titulo: String?) : Agarre("Página: ${titulo ?: url}")
+    class Archivo(val uri: Uri, val nombre: String) : Agarre("Archivo: $nombre")
+    class Texto(val texto: String) : Agarre("Texto (${texto.length} letras)")
+    class Captura(val jpeg: ByteArray) : Agarre("Captura de pantalla")
+
+    companion object {
+        @Volatile private var esperando: ((Agarre?) -> Unit)? = null
+
+        /** Pide a Android el contenido de la app en pantalla. Responde con null si JARVIS no es el asistente o la app no comparte nada. */
+        fun pedir(ctx: Context, alTerminar: (Agarre?) -> Unit) {
+            val vs = JarvisVoiceService.actual
+            if (vs == null) { alTerminar(null); return }
+            esperando = alTerminar
+            vs.agarrar()
+        }
+
+        fun pendiente() = esperando != null
+
+        /** Lo llama la sesión del asistente cuando Android entrega (o no) el contenido. */
+        fun entregar(ctx: Context, estado: VoiceInteractionSession.AssistState?) {
+            val cb = esperando ?: return
+            esperando = null
+            val a = try { estado?.let { desde(ctx, it.assistContent, it.assistStructure) } } catch (e: Exception) {
+                Registro.anotar(ctx, "Gestos", "ERROR al leer lo agarrado: ${e.javaClass.simpleName}"); null }
+            Registro.anotar(ctx, "Gestos", "Agarrado: ${a?.let { it.javaClass.simpleName } ?: "la app no compartió nada (va la captura)"}")
+            cb(a)
+        }
+
+        private fun desde(ctx: Context, c: AssistContent?, s: AssistStructure?): Agarre? {
+            val titulo = s?.let { st -> (0 until st.windowNodeCount).firstNotNullOfOrNull { st.getWindowNodeAt(it).title?.toString()?.takeIf { t -> t.isNotBlank() } } }
+            c?.webUri?.toString()?.takeIf { it.startsWith("http") }?.let { return Enlace(it, titulo) }
+            c?.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) {
+                    val it = clip.getItemAt(i)
+                    it.uri?.let { u -> legible(ctx, u)?.let { n -> return Archivo(u, n) } }
+                }
+                for (i in 0 until clip.itemCount) {
+                    val t = clip.getItemAt(i).text?.toString()?.trim()
+                    if (!t.isNullOrEmpty()) return if (Regex("^https?://\\S+$").matches(t)) Enlace(t, titulo) else Texto(t)
+                }
+            }
+            c?.intent?.data?.toString()?.takeIf { it.startsWith("http") }?.let { return Enlace(it, titulo) }
+            c?.intent?.data?.let { u -> if (u.scheme == "content") legible(ctx, u)?.let { n -> return Archivo(u, n) } }
+            return null
+        }
+
+        /** Nombre del archivo si JARVIS lo puede leer (la otra app tiene que haberle dado permiso). */
+        private fun legible(ctx: Context, u: Uri): String? = try {
+            ctx.contentResolver.openInputStream(u)?.use { it.read() }
+            ctx.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+                ?: u.lastPathSegment ?: "archivo"
+        } catch (_: Exception) { null }
+    }
+}

@@ -96,7 +96,8 @@ object Acciones {
                     return Preparacion.Respuesta("Necesito permiso para hacer llamadas, señor. Puede darlo desde mi aplicación.")
                 Registro.anotar(ctx, PARTE, "llamar: contacto encontrado, esperando confirmación")
                 Preparacion.Pregunta("¿Llamo a ${c.nombre}, señor?", "Llamando a ${c.nombre}, señor.") {
-                    ctx.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", tel, null), Bundle())
+                    ctx.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", tel, null),
+                        Bundle().apply { if (o.altavoz) putBoolean(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, true) })
                     Registro.anotar(ctx, PARTE, "llamar: hecha (confirmada)")
                 }
             }
@@ -225,7 +226,9 @@ object Acciones {
             else {
                 if (!com.jarvis.asistente.puente.Puente.encendido) com.jarvis.asistente.puente.Puente.encender(ctx)
                 ctx.startActivity(Intent(ctx, com.jarvis.asistente.gestos.GestosActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                "Acepte el aviso de captura, señor, y muéstreme la mano."
+                if (com.jarvis.asistente.pantalla.JarvisVoiceService.actual == null)
+                    "Acepte el aviso de captura, señor. Para llevar lo que tiene abierto y no solo una foto, elíjame como asistente del teléfono."
+                else "Acepte el aviso de captura, señor, y muéstreme la mano."
             }
         Orden.QueRecuerdas -> {
             val d = Memoria.datos(ctx)
@@ -260,6 +263,7 @@ object Acciones {
         Orden.ListaVaciar -> Lista.vaciar(ctx).let { if (it == 0) "La lista ya estaba vacía, señor." else "Lista vaciada, señor." }
         Orden.Buscame -> { buscame(ctx); "Aquí estoy, señor." }
         is Orden.Charla -> o.respuesta
+        is OrdenCelular -> AccionesCelular.hacer(ctx, o)
         is Orden.Llamar, is Orden.WhatsApp, is Orden.EnviarImagen -> "Eso necesita su confirmación, señor."
         Orden.Desconocida -> Frases.noSe()
     }
@@ -300,6 +304,16 @@ object Acciones {
 
     private fun volumen(ctx: Context, o: Orden.Volumen): String {
         val am = ctx.getSystemService(AudioManager::class.java)
+        // «Subí el volumen» sin decir «tele»: si el teléfono no está sonando y hace poco usó la tele, va a la tele.
+        if (!am.isMusicActive && Tele.usadaReciente(ctx) && Tele.hayEmisor(ctx)) {
+            com.jarvis.asistente.util.Registro.anotar(ctx, "Acción", "volumen sin «tele»: va al televisor (se usó hace poco y el teléfono no suena)")
+            return tele(ctx, when {
+                o.nivel == 0 -> Orden.Tele("silencio")
+                o.nivel != null -> Orden.Tele("vol_nivel", o.nivel.coerceIn(0, 60))
+                o.delta < 0 -> Orden.Tele("vol_menos", 3)
+                else -> Orden.Tele("vol_mas", 3)
+            })
+        }
         val s = AudioManager.STREAM_MUSIC
         val max = am.getStreamMaxVolume(s)
         val nuevo = when {
@@ -414,6 +428,7 @@ object Acciones {
     private fun tele(ctx: Context, o: Orden.Tele): String {
         if (!Tele.hayEmisor(ctx)) return "Este teléfono no tiene emisor infrarrojo, señor."
         if (o.canal != null) { Tele.canal(ctx, o.canal); return "" }
+        if (o.tecla == "vol_nivel") { Tele.volumen(ctx, o.veces); return "" }
         val t = when (o.tecla) {
             "vol_mas" -> Tele.Tecla.VOL_MAS; "vol_menos" -> Tele.Tecla.VOL_MENOS; "silencio" -> Tele.Tecla.SILENCIO
             "canal_mas" -> Tele.Tecla.CANAL_MAS; "canal_menos" -> Tele.Tecla.CANAL_MENOS; "fuente" -> Tele.Tecla.FUENTE

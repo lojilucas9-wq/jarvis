@@ -26,6 +26,11 @@ class AlarmaReceiver : BroadcastReceiver() {
                 Registro.anotar(ctx, "Despertador", "Suena la alarma${if (a.respaldo) " de respaldo" else if (a.pospuesta) " pospuesta" else ""}")
                 SonandoService.sonar(ctx, a)
             }
+            com.jarvis.asistente.rutinas.Rutinas.ACCION -> {
+                val r = com.jarvis.asistente.rutinas.Rutinas.buscar(ctx, intent.getStringExtra(com.jarvis.asistente.rutinas.Rutinas.EXTRA_NOMBRE) ?: return) ?: return
+                com.jarvis.asistente.rutinas.Rutinas.programar(ctx, r) // la de mañana
+                JarvisService.hacerRutina(ctx, r.nombre)
+            }
             Recordatorios.ACCION -> {
                 val r = Recordatorios.disparado(ctx, intent.getIntExtra(Recordatorios.EXTRA_ID, -1)) ?: return
                 avisarRecordatorio(ctx, r)

@@ -44,7 +44,7 @@ sealed class Orden(val riesgo: Riesgo, val tipo: String) {
     /** que == null: olvidar todo. */
     class Olvidar(val que: String?) : Orden(Riesgo.MEDIO, "olvidar")
     /** Riesgo alto (etapa 5): JARVIS repite a quién y espera el «sí» antes de hacerlo. */
-    class Llamar(val nombre: String) : Orden(Riesgo.ALTO, "llamar")
+    class Llamar(val nombre: String, val altavoz: Boolean = false) : Orden(Riesgo.ALTO, "llamar")
     /** Prepara el mensaje en WhatsApp; el señor es quien toca Enviar. mensaje == null: solo abre el chat. */
     class WhatsApp(val nombre: String, val mensaje: String?) : Orden(Riesgo.ALTO, "whatsapp")
     /** Teclas multimedia: accion = siguiente, anterior, pausa o seguir. Se hace sin decir nada. */
@@ -97,7 +97,7 @@ object Interprete {
     )
 
     /** Número escrito con cifras o con palabras al comienzo de [s]. */
-    private fun numero(s: String): Int? {
+    internal fun numero(s: String): Int? {
         Regex("^(\\d+)").find(s)?.let { return it.groupValues[1].toIntOrNull() }
         return NUMEROS.entries.sortedByDescending { it.key.length }.firstOrNull { s.startsWith(it.key + " ") || s == it.key }?.value
     }
@@ -124,12 +124,17 @@ object Interprete {
     }
 
     fun interpretar(texto: String): Orden {
-        val t = normalizar(texto)
+        // Con la tele o gente hablando, el reconocedor puede juntar ruido antes de la orden: si dijo «Jarvis»
+        // en el medio, vale lo que viene después («…bla bla jarvis subí el volumen de la tele»).
+        val t = normalizar(texto).let { n -> val i = n.lastIndexOf("jarvis "); if (i > 0) n.substring(i) else n }
         fun tiene(vararg p: String) = p.any { Regex("\\b$it\\b").containsMatchIn(t) }
 
         if (Regex("^(?:jarvis )?(?:activa|activar|prende|encende|inicia|empeza|abri)?(?: el| los)? ?(?:modo gestos?|gestos?(?: con la mano)?|modo iron man|control con la mano)$").containsMatchIn(t)
             && Regex("\\bgestos?\\b|iron man|con la mano").containsMatchIn(t) && !Regex("\\b(?:desactiva|apaga|termina|cerra|saca|quita)\\b").containsMatchIn(t)) return Orden.Gestos(true)
         if (Regex("^(?:jarvis )?(?:desactiva|desactivar|apaga|apagar|termina|terminar|cerra|cerrar|saca|quita|basta de)(?: el| los)? (?:modo gestos?|gestos?|modo iron man)$").containsMatchIn(t)) return Orden.Gestos(false)
+
+        // Manejo del celular (dictado, redes, agenda, mapas, ajustes…): exigen la frase entera, por eso van primero.
+        InterpreteCelular.interpretar(texto, t)?.let { return it }
 
         // Computadora (antes que imágenes y WhatsApp: «mandá la última foto a la compu»).
         computadora(texto, t)?.let { return it }
@@ -262,7 +267,15 @@ object Interprete {
         Regex("\\bcanal (?:numero )?(\\d{1,4}|[a-z]+(?: y [a-z]+)?)\\b").find(t)?.let { m ->
             numero(m.groupValues[1])?.let { return Orden.Tele("canal", canal = it) }
         }
-        val veces = Regex("\\b(\\d+|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez) (?:veces|puntos|rayitas|niveles)\\b").find(t)?.groupValues?.get(1)?.let { numero(it) } ?: 1
+        val num = "(\\d{1,3}|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|quince|veinte|veinticinco|treinta|cuarenta|cincuenta)"
+        var veces = Regex("\\b$num (?:veces|puntos|rayitas|niveles|toques)\\b").find(t)?.groupValues?.get(1)?.let { numero(it) } ?: 1
+        if (tiene("volumen", "sonido")) {
+            // «poné el volumen de la tele en 20», «subí la tele al 20»: la tele no dice en qué volumen está,
+            // así que se baja a cero y se sube hasta ese número.
+            Regex("\\b(?:al|en|a) (?:nivel |volumen )?$num\\b").find(t)?.groupValues?.get(1)?.let { numero(it) }?.let { return Orden.Tele("vol_nivel", it.coerceIn(0, 60)) }
+            // «subí 5 el volumen», «bajale 3 a la tele»: esa cantidad de toques.
+            if (veces == 1) Regex("\\b(?:subi|subile|sube|suba|baja|bajale|bajar|subir|baje) (?:el volumen |el sonido )?$num\\b").find(t)?.groupValues?.get(1)?.let { numero(it) }?.let { veces = it }
+        }
         return when {
             tiene("volumen", "sonido") && tiene("baja", "bajar", "bajale", "baje", "menos") -> Orden.Tele("vol_menos", if (veces > 1) veces else 3)
             tiene("volumen", "sonido") || tiene("mas fuerte") -> Orden.Tele("vol_mas", if (veces > 1) veces else 3)
@@ -422,7 +435,7 @@ object Interprete {
     }
 
     /** «5 minutos», «un minuto y medio», «media hora», «30 segundos», «1 hora». */
-    private fun duracion(t: String): Int? {
+    internal fun duracion(t: String): Int? {
         if (Regex("\\bmedia hora\\b").containsMatchIn(t)) return 30 * 60
         var total = 0
         var hubo = false
@@ -441,7 +454,7 @@ object Interprete {
     }
 
     /** «a las 7», «a las 7 y media», «a las 7:30», «a las 6 y cuarto de la tarde», «a las 19». */
-    private fun horaDe(t: String): Pair<Int, Int>? {
+    internal fun horaDe(t: String): Pair<Int, Int>? {
         val m = Regex("\\b(?:a|de|para) las? (\\d{1,2}|[a-z]+)(?::(\\d{2})| y (media|cuarto|\\d{1,2}|[a-z]+))?").find(t) ?: return null
         var h = numero(m.groupValues[1]) ?: return null
         val min = when {

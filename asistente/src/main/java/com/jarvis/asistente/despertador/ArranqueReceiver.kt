@@ -16,6 +16,7 @@ class ArranqueReceiver : BroadcastReceiver() {
         if (accion !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
                 Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED)) return
         val n = Despertador.reprogramar(ctx)
+        com.jarvis.asistente.rutinas.Rutinas.reprogramar(ctx)
         val vencidos = Recordatorios.reprogramar(ctx)
         Registro.anotar(ctx, "Despertador", "Reprogramadas $n alarmas y ${Recordatorios.lista(ctx).size} recordatorios (${accion.substringAfterLast('.')})")
         vencidos.forEach { AlarmaReceiver.avisarRecordatorio(ctx, it, tarde = true) }

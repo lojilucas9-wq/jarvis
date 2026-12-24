@@ -1,0 +1,116 @@
+package com.jarvis.asistente.pantalla
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.service.voice.VoiceInteractionService
+import android.service.voice.VoiceInteractionSession
+import android.service.voice.VoiceInteractionSessionService
+import android.speech.RecognitionListener
+import android.speech.RecognitionService
+import android.speech.SpeechRecognizer
+import com.jarvis.asistente.servicio.JarvisService
+import com.jarvis.asistente.util.Registro
+
+/** JARVIS como asistente del teléfono. Android lo mantiene vivo mientras el señor lo tenga elegido. */
+class JarvisVoiceService : VoiceInteractionService() {
+    override fun onReady() { super.onReady(); actual = this; Registro.anotar(this, "Asistente", "Android activó a JARVIS como asistente del teléfono") }
+    override fun onShutdown() { actual = null; super.onShutdown() }
+    override fun onDestroy() { actual = null; super.onDestroy() }
+
+    fun leerPantalla() = Handler(Looper.getMainLooper()).post {
+        showSession(Bundle().apply { putBoolean(LEER, true) }, VoiceInteractionSession.SHOW_WITH_ASSIST)
+    }
+
+    /** Gestos: pide el contenido de la app en pantalla para «agarrarlo» con la mano. */
+    fun agarrar() = Handler(Looper.getMainLooper()).post {
+        showSession(Bundle().apply { putBoolean(AGARRAR, true) }, VoiceInteractionSession.SHOW_WITH_ASSIST)
+    }
+
+    companion object {
+        const val LEER = "jarvis_leer"
+        const val AGARRAR = "jarvis_agarrar"
+        @Volatile var actual: JarvisVoiceService? = null; private set
+    }
+}
+
+class JarvisSessionService : VoiceInteractionSessionService() {
+    override fun onNewSession(args: Bundle?): VoiceInteractionSession = JarvisSession(this)
+}
+
+/** Sesión sin ventana: lee la pantalla si se la pidieron por voz; con el botón, JARVIS se pone a escuchar. */
+class JarvisSession(private val ctx: Context) : VoiceInteractionSession(ctx) {
+    private var leyendo = false
+    private var agarrando = false
+    private val reloj = Handler(Looper.getMainLooper())
+
+    override fun onPrepareShow(args: Bundle?, showFlags: Int) { super.onPrepareShow(args, showFlags); setUiEnabled(false) }
+
+    override fun onShow(args: Bundle?, showFlags: Int) {
+        super.onShow(args, showFlags)
+        agarrando = args?.getBoolean(JarvisVoiceService.AGARRAR) == true
+        if (agarrando) {
+            // Si la app no comparte nada en 2,5 s, el gesto sigue con la captura de pantalla.
+            reloj.postDelayed({ if (agarrando) { agarrando = false; com.jarvis.asistente.gestos.Agarre.entregar(ctx, null); hide() } }, 2_500)
+            return
+        }
+        leyendo = args?.getBoolean(JarvisVoiceService.LEER) == true
+        if (!leyendo) { JarvisService.atenderAhora(ctx); hide(); return }
+        // Si Android no manda nada, la sesión no queda abierta.
+        reloj.postDelayed({ if (leyendo) { leyendo = false; hide() } }, 6_000)
+    }
+
+    override fun onHandleAssist(state: AssistState) {
+        if (agarrando) {
+            if (!state.isFocused) return
+            agarrando = false
+            reloj.removeCallbacksAndMessages(null)
+            com.jarvis.asistente.gestos.Agarre.entregar(ctx, state)
+            hide()
+            return
+        }
+        if (!leyendo) return
+        // Con pantalla dividida llega una por app: se usa la que tiene el foco.
+        if (!state.isFocused) return
+        leyendo = false
+        reloj.removeCallbacksAndMessages(null)
+        Pantalla.entregar(try { Pantalla.textoDe(state.assistStructure) } catch (e: Exception) {
+            Registro.anotar(ctx, "Pantalla", "ERROR al leer: ${e.javaClass.simpleName}"); "" })
+        hide()
+    }
+}
+
+/**
+ * Android exige que un asistente traiga su propio reconocedor de voz y pasa a ser el de las demás apps.
+ * Este solo le pasa el pedido al reconocedor sin conexión del teléfono, para que el dictado de otras apps siga andando.
+ */
+class JarvisRecognitionService : RecognitionService() {
+    private var rec: SpeechRecognizer? = null
+
+    override fun onStartListening(intent: Intent, cb: Callback) {
+        rec?.destroy(); rec = null
+        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) { try { cb.error(SpeechRecognizer.ERROR_CLIENT) } catch (_: Exception) {}; return }
+        fun intentar(f: () -> Unit) = try { f() } catch (_: android.os.RemoteException) {}
+        rec = SpeechRecognizer.createOnDeviceSpeechRecognizer(this).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(p: Bundle?) = intentar { cb.readyForSpeech(p) }
+                override fun onBeginningOfSpeech() = intentar { cb.beginningOfSpeech() }
+                override fun onRmsChanged(r: Float) = intentar { cb.rmsChanged(r) }
+                override fun onBufferReceived(b: ByteArray?) = intentar { cb.bufferReceived(b) }
+                override fun onEndOfSpeech() = intentar { cb.endOfSpeech() }
+                override fun onError(e: Int) { intentar { cb.error(e) }; soltar() }
+                override fun onResults(r: Bundle?) { intentar { cb.results(r) }; soltar() }
+                override fun onPartialResults(r: Bundle?) = intentar { cb.partialResults(r) }
+                override fun onEvent(t: Int, p: Bundle?) {}
+            })
+            startListening(Intent(intent).setComponent(null).setPackage(null))
+        }
+    }
+
+    private fun soltar() { rec?.destroy(); rec = null }
+    override fun onStopListening(cb: Callback) { rec?.stopListening() }
+    override fun onCancel(cb: Callback) { rec?.cancel(); soltar() }
+    override fun onDestroy() { soltar(); super.onDestroy() }
+}

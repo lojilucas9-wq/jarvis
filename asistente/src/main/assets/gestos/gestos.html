@@ -23,8 +23,15 @@
   #enMano { max-width:260px; max-height:160px; border-radius:10px; border:2px solid var(--oro); display:none; box-shadow:0 0 24px rgba(233,185,73,.6); }
   .chico { font-size:13px; color:var(--sec); }
   #llegada { position:fixed; inset:0; background:rgba(7,18,38,.92); display:none; align-items:center; justify-content:center; flex-direction:column; gap:14px; z-index:9; }
-  #llegada img { max-width:86vw; max-height:78vh; border-radius:14px; border:2px solid var(--oro); box-shadow:0 0 50px rgba(233,185,73,.6); animation:entrar .5s ease-out; }
-  @keyframes entrar { from { transform:scale(.4) translateY(40vh); opacity:0; } }
+  #llegada img { max-width:86vw; max-height:70vh; border-radius:14px; border:2px solid var(--oro); box-shadow:0 0 50px rgba(233,185,73,.6); }
+  #tarjeta { background:var(--tarjeta); border:2px solid var(--oro); border-radius:18px; padding:22px 26px; max-width:min(780px,90vw); box-shadow:0 0 60px rgba(233,185,73,.55); text-align:center; }
+  #tarjeta .tipo { font-size:12px; letter-spacing:.18em; text-transform:uppercase; color:var(--sec); }
+  #tarjeta .titulo { font-size:22px; color:var(--brillo); margin:8px 0 6px; word-break:break-word; }
+  #tarjeta pre { white-space:pre-wrap; text-align:left; max-height:50vh; overflow:auto; font:15px/1.5 inherit; color:var(--texto); }
+  #tarjeta .url { font-size:13px; color:var(--sec); word-break:break-all; }
+  #tarjeta .botones { display:flex; gap:10px; justify-content:center; margin-top:14px; }
+  .vuela { animation:entrar .55s cubic-bezier(.2,.9,.3,1.2); }
+  @keyframes entrar { from { transform:scale(.25) translateY(-60vh) rotate(-8deg); opacity:0; } }
 </style>
 </head>
 <body>
@@ -33,7 +40,8 @@
   <section>
     <h2>Cómo funciona</h2>
     <p>Muestre la <b>palma abierta</b> a la cámara y <b>ciérrela</b>: JARVIS "agarra" lo que hay en la pantalla de la computadora.
-       Después <b>abra la mano</b> otra vez: lo suelta y llega al teléfono (Descargas/JARVIS).</p>
+       Después <b>abra la mano</b> otra vez: lo suelta y llega al teléfono (Descargas/JARVIS).
+       Al revés, con «Jarvis, modo gestos» en el teléfono: lo que agarre allá (la página o el video abierto, un archivo, un texto) aparece acá y se abre solo.</p>
     <p class="chico">Al activar, el navegador pide permiso para la cámara y para compartir la pantalla: elija «Toda la pantalla».
       Deje esta página abierta en su propia ventana (puede quedar detrás de otras). Lo que mande el teléfono con un gesto aparece aquí en grande.</p>
     <button id="activar">Activar gestos</button>
@@ -49,7 +57,7 @@
     </div>
   </section>
 </main>
-<div id="llegada"><img id="imgLlegada" alt=""><div class="chico">Desde el teléfono · clic para cerrar · la página principal de JARVIS también la descarga</div></div>
+<div id="llegada"><div id="contenido"></div><div class="chico">Desde el teléfono · clic afuera para cerrar</div></div>
 <video id="pantalla" muted playsinline style="display:none"></video>
 
 <script type="module">
@@ -152,16 +160,68 @@ async function escuchar() {
       const r = await fetch("/api/eventos?desde=" + desde, { headers: { "X-Jarvis": token } });
       if (r.status === 401) { $("#estado").textContent = "Esta computadora ya no está emparejada."; return; }
       const j = await r.json();
-      if (desde > 0) for (const it of j.items) if (it.tipo === "archivo" && (it.nombre || "").startsWith("Gesto_")) mostrar(it);
+      if (desde > 0) for (const it of j.items) {
+        if (it.tipo === "enlace") mostrarEnlace(it);
+        else if (it.tipo === "texto" && it.nombre === "Gesto") mostrarTexto(it);
+        else if (it.tipo === "archivo" && (it.nombre || "").startsWith("Gesto_")) mostrar(it);
+      }
       desde = j.ultimo;
     } catch (e) { await new Promise(r => setTimeout(r, 4000)); }
   }
 }
+// Lo que llega con un gesto entra "volando" desde arriba, como si viniera del teléfono.
+function aparecer(nodo) {
+  const c = $("#contenido"); c.replaceChildren(nodo);
+  nodo.classList.remove("vuela"); void nodo.offsetWidth; nodo.classList.add("vuela");
+  $("#llegada").style.display = "flex";
+}
+function tarjeta(tipo, titulo) {
+  const t = document.createElement("div"); t.id = "tarjeta";
+  t.innerHTML = '<div class="tipo"></div><div class="titulo"></div>';
+  t.querySelector(".tipo").textContent = tipo; t.querySelector(".titulo").textContent = titulo || "";
+  t.onclick = e => e.stopPropagation();
+  return t;
+}
+function boton(texto, accion) { const b = document.createElement("button"); b.textContent = texto; b.onclick = accion; return b; }
+function mostrarEnlace(it) {
+  const url = it.texto;
+  if (!/^https?:\/\//i.test(url)) return;
+  const t = tarjeta("Página del teléfono", it.nombre && it.nombre !== url ? it.nombre : "");
+  const u = document.createElement("div"); u.className = "url"; u.textContent = url; t.append(u);
+  const fila = document.createElement("div"); fila.className = "botones";
+  fila.append(boton("Abrir", () => window.open(url, "_blank", "noopener")));
+  t.append(fila);
+  aparecer(t);
+  // Se abre sola; si el navegador bloquea la ventana emergente, queda el botón «Abrir».
+  const w = window.open(url, "_blank", "noopener");
+  if (!w) { const n = document.createElement("div"); n.className = "chico"; n.style.marginTop = "10px";
+    n.textContent = "Para que se abra sola: en la barra de direcciones toque el ícono de ventana bloqueada › «Permitir siempre»."; t.append(n); }
+}
+function mostrarTexto(it) {
+  const t = tarjeta("Texto del teléfono", "");
+  const pre = document.createElement("pre"); pre.textContent = it.texto; t.append(pre);
+  const fila = document.createElement("div"); fila.className = "botones";
+  const b = boton("Copiar", async () => { try { await navigator.clipboard.writeText(it.texto); b.textContent = "Copiado"; } catch (e) {} });
+  fila.append(b); t.append(fila);
+  aparecer(t);
+  navigator.clipboard.writeText(it.texto).then(() => b.textContent = "Copiado", () => {});
+}
 async function mostrar(it) {
   const r = await fetch("/api/archivo/" + it.id, { headers: { "X-Jarvis": token } });
   if (!r.ok) return;
-  const url = URL.createObjectURL(await r.blob());
-  $("#imgLlegada").src = url; $("#llegada").style.display = "flex";
+  const blob = await r.blob();
+  const url = URL.createObjectURL(blob);
+  const nombre = (it.nombre || "archivo").replace(/^Gesto_(Tel_)?/, "");
+  if ((blob.type || "").startsWith("image/") || /\.(jpe?g|png|webp|gif)$/i.test(nombre)) {
+    const img = document.createElement("img"); img.src = url; img.onclick = e => e.stopPropagation();
+    aparecer(img);
+  } else {
+    const t = tarjeta("Archivo del teléfono", nombre);
+    const fila = document.createElement("div"); fila.className = "botones";
+    fila.append(boton("Guardar", () => { const a = document.createElement("a"); a.href = url; a.download = nombre; a.click(); }),
+                boton("Abrir", () => window.open(url, "_blank")));
+    t.append(fila); aparecer(t);
+  }
 }
 $("#llegada").onclick = () => $("#llegada").style.display = "none";
 escuchar();

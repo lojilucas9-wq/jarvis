@@ -30,15 +30,26 @@ object Tele {
         (ctx.getSystemService(Context.CONSUMER_IR_SERVICE) as? ConsumerIrManager)?.hasIrEmitter() == true
 
     /** Envía una tecla [veces] veces (cada vez es una pulsación distinta). */
+    /** ¿Se usó la tele por voz o con botón en los últimos 30 minutos? (para mandarle «subí el volumen» sin decir «tele»). */
+    fun usadaReciente(ctx: Context) = System.currentTimeMillis() - prefs(ctx).getLong("tele_ultima", 0) < 30 * 60_000L
+
     fun enviar(ctx: Context, tecla: Tecla, veces: Int = 1) {
+        prefs(ctx).edit().putLong("tele_ultima", System.currentTimeMillis()).apply()
         // Encender/apagar: los Philips ignoran un solo cuadro (evita apagados por reflejos); el control real
         // repite el cuadro mientras se aprieta. Se mantiene «apretado» ~0,5 s. Las demás teclas van dos veces
         // (mismo bit de alternancia = una sola pulsación) para que un cuadro perdido no haga fallar la orden.
         val repetir = if (tecla == Tecla.ENCENDER) 5 else 2
-        repeat(veces.coerceIn(1, 10)) { i ->
-            if (i > 0) Thread.sleep(250)
+        repeat(veces.coerceIn(1, 60)) { i ->
+            if (i > 0) Thread.sleep(if (veces > 10) 120 else 250)
             pulsar(ctx, if (protocolo(ctx) == "RC5") tecla.rc5 else tecla.rc6, repetir)
         }
+    }
+
+    /** Volumen en [nivel]: baja a cero (50 toques rápidos) y sube [nivel] toques. Tarda unos segundos. */
+    fun volumen(ctx: Context, nivel: Int) {
+        enviar(ctx, Tecla.VOL_MENOS, 60)
+        Thread.sleep(300)
+        if (nivel > 0) enviar(ctx, Tecla.VOL_MAS, nivel)
     }
 
     /** «canal 13» → 1, 3. */

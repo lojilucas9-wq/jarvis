@@ -150,6 +150,12 @@ object Puente {
         return true
     }
 
+    /** Gestos: una página o video abierto en el teléfono; la página de gestos de la PC lo abre sola. */
+    fun enviarEnlace(url: String, titulo: String?) = agregar("enlace", url, titulo ?: url, null, url.length.toLong())
+
+    /** Gestos: texto agarrado con la mano (la PC lo muestra en grande y lo copia). */
+    fun enviarTextoGesto(texto: String) = agregar("texto", texto, "Gesto", null, texto.length.toLong())
+
     fun enviarBytes(ctx: Context, nombre: String, datos: ByteArray) {
         val dir = File(ctx.cacheDir, "puente").apply { mkdirs() }
         val f = File(dir, "${System.nanoTime()}_$nombre").apply { writeBytes(datos) }

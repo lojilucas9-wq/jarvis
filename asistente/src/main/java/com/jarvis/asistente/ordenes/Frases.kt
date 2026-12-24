@@ -69,6 +69,10 @@ object Frases {
         }
     }
 
+    /** Otra persona le habla a JARVIS y solo debe obedecer al señor. */
+    val EXTRANO = listOf("Hola, extraño.", "Hola, extraño. Solo atiendo a mi señor.", "Hola, extraño. No reconozco su voz.")
+    fun extrano() = una(EXTRANO)
+
     val NOENTENDI = listOf("Disculpe, señor, no le entendí.", "¿Perdón, señor?", "¿Podría repetirlo, señor?")
     fun noEntendi() = una(NOENTENDI)
 
@@ -98,14 +102,14 @@ object Frases {
         "Buenos días, señor. Me alegra verlo.")
 
     /** Frases fijas: con la voz de Gemini se generan una sola vez y quedan guardadas en el teléfono. */
-    val FIJAS: List<String> get() = (DESPEDIDA + APAGAR + CANCELAR + NOSE + ANOTADO + ANOTADOLISTA + BUENASNOCHES + BUENOSDIAS + UNMOMENTO + WHATSAPPLISTO + NOENTENDI +
+    val FIJAS: List<String> get() = (DESPEDIDA + APAGAR + CANCELAR + NOSE + ANOTADO + ANOTADOLISTA + BUENASNOCHES + BUENOSDIAS + UNMOMENTO + WHATSAPPLISTO + NOENTENDI + EXTRANO +
         ACTUALIZADO + TARDE + BATERIA_BAJA + CARGANDO + PANTALLA_LARGA + PRIMER_DESBLOQUEO +
         listOf("Aquí estoy, señor.", "Lo dejo, señor.", "Señor, desbloquee el teléfono para eso, por favor.", "Lo siento, señor, no pude hacerlo.",
             "No tengo nada anotado sobre eso, señor.", "No encuentro ninguna captura de pantalla, señor.", "No encuentro ninguna foto, señor.",
             "Auriculares conectados, señor. Lo escucho por aquí.", "Conexión con la computadora cerrada, señor.",
             "Señor, le llegó un archivo desde la computadora.", "Señor, le llegó un texto desde la computadora.",
             "Listo, señor. Le llegará cuando abra la página en la computadora.",
-            "Gestos apagados, señor.", "Acepte el aviso de captura, señor, y muéstreme la mano.")).distinct()
+            "Gestos apagados, señor.", "Acepte el aviso de captura, señor, y muéstreme la mano.", "Acepte el aviso de captura, señor. Para llevar lo que tiene abierto y no solo una foto, elíjame como asistente del teléfono.")).distinct()
 
     val SALUDOS_DEL_MOMENTO = listOf("Buenos días, señor.", "Buenas tardes, señor.", "Buenas noches, señor.")
 }
