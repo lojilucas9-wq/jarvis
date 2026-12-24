@@ -76,6 +76,11 @@ object Cerebro {
         if (murioEn != null) Registro.anotar(ctx, PARTE, "La última vez la app se cerró cargando Gemma en $murioEn")
         val sinGpu = murioEn == "GPU" || pr.getBoolean("sin_gpu", false)
         if (murioEn == "GPU") pr.edit().putBoolean("sin_gpu", true).apply()
+        // Si ya se cayó en CPU, no queda otra forma segura: un día sin Gemma (se usa Gemini) en vez de tumbar la app de nuevo.
+        if (murioEn == "CPU") {
+            pr.edit().remove("cargando").putLong("falla_hasta", System.currentTimeMillis() + 24 * 60 * 60_000L).apply()
+            throw IllegalStateException("Gemma tumbó la app también en CPU: en pausa 24 h")
+        }
         // Caché propia: la compilada para la versión anterior del sistema puede no servir y hacer fallar la carga.
         val cache = java.io.File(ctx.cacheDir, "gemma").apply { mkdirs() }
         if (murioEn != null) cache.deleteRecursively().also { cache.mkdirs() }
