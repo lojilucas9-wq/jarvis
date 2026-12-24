@@ -36,12 +36,21 @@ sealed class Agarre(val descripcion: String) {
         /** Pide a Android el contenido de la app en pantalla. Responde con null si JARVIS no es el asistente o la app no comparte nada. */
         fun pedir(ctx: Context, alTerminar: (Agarre?) -> Unit) {
             val vs = JarvisVoiceService.actual
-            if (vs == null) { alTerminar(null); return }
+            if (vs == null) {
+                Registro.anotar(ctx, "Gestos", "Agarre: Android no tiene conectado al asistente (elegido en ajustes: ${if (esAsistente(ctx)) "sí" else "no"})")
+                alTerminar(null); return
+            }
             esperando = alTerminar
             vs.agarrar()
         }
 
         fun pendiente() = esperando != null
+
+        /** Lo que dice Ajustes: si JARVIS es el asistente digital elegido. */
+        fun esAsistente(ctx: Context): Boolean = try {
+            android.service.voice.VoiceInteractionService.isActiveService(ctx,
+                android.content.ComponentName(ctx, JarvisVoiceService::class.java))
+        } catch (_: Exception) { false }
 
         /** Plazo vencido: se contesta «nada» para que el gesto siga con la imagen de respaldo. */
         fun cancelar() { val cb = esperando ?: return; esperando = null; cb(null) }
@@ -50,6 +59,9 @@ sealed class Agarre(val descripcion: String) {
         fun entregar(ctx: Context, estado: VoiceInteractionSession.AssistState?) {
             val cb = esperando ?: return
             esperando = null
+            if (estado != null) Registro.anotar(ctx, "Gestos", "Android respondió: app ${estado.assistStructure?.activityComponent?.packageName ?: "?"}, " +
+                "contenido ${if (estado.assistContent == null) "no" else "sí"}, estructura ${if (estado.assistStructure == null) "no" else "sí"}")
+            else Registro.anotar(ctx, "Gestos", "Android no respondió a tiempo")
             val a = try { estado?.let { desde(ctx, it.assistContent, it.assistStructure) } } catch (e: Exception) {
                 Registro.anotar(ctx, "Gestos", "ERROR al leer lo agarrado: ${e.javaClass.simpleName}"); null }
             Registro.anotar(ctx, "Gestos", "Agarrado: ${a?.let { it.javaClass.simpleName } ?: "la app no compartió nada (va la captura)"}")

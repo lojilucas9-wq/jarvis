@@ -52,6 +52,7 @@ class JarvisSession(private val ctx: Context) : VoiceInteractionSession(ctx) {
         super.onShow(args, showFlags)
         agarrando = args?.getBoolean(JarvisVoiceService.AGARRAR) == true
         if (agarrando) {
+            Registro.anotar(ctx, "Gestos", "Sesión del asistente abierta (pedidos: ${if (showFlags and SHOW_WITH_ASSIST != 0) "contenido " else ""}${if (showFlags and SHOW_WITH_SCREENSHOT != 0) "imagen" else ""})")
             // Si la app no comparte nada en 2,5 s, el gesto sigue con la captura de pantalla.
             reloj.postDelayed({ if (agarrando) { agarrando = false; com.jarvis.asistente.gestos.Agarre.entregar(ctx, null); hide() } }, 2_500)
             return
@@ -64,6 +65,7 @@ class JarvisSession(private val ctx: Context) : VoiceInteractionSession(ctx) {
 
     override fun onHandleScreenshot(screenshot: android.graphics.Bitmap?) {
         if (com.jarvis.asistente.gestos.Agarre.alCapturar == null) return
+        Registro.anotar(ctx, "Gestos", "Imagen de la pantalla: ${if (screenshot == null) "Android no la dio" else "${screenshot.width}x${screenshot.height}"}")
         com.jarvis.asistente.gestos.Agarre.captura(screenshot)
         if (!agarrando) hide()
     }

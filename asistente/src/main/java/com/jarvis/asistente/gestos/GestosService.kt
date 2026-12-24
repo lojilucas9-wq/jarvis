@@ -210,7 +210,7 @@ class GestosService : Service() {
                 enMano = capturarPantalla() ?: ByteArray(0)
                 agarre = null; soltarAlLlegar = false
                 vibrar(40)
-                val sinAsistente = com.jarvis.asistente.pantalla.JarvisVoiceService.actual == null
+                val sinAsistente = !Agarre.esAsistente(this)
                 arrastre.mostrar(enMano?.takeIf { it.isNotEmpty() }, if (sinAsistente && enMano?.isEmpty() == true) "Para llevarlo, elija a JARVIS como asistente del teléfono" else "Agarrando…")
                 refrescar("✊ Agarrado. Abra la mano para soltarlo en la computadora")
                 // Se pregunta a la app en pantalla qué tiene abierto; mientras tanto la captura queda de respaldo.
@@ -242,9 +242,12 @@ class GestosService : Service() {
         enMano = null; agarre = null
         if (Puente.emparejados(this) == 0) { main.post { Toast.makeText(this, "Primero empareje la computadora (Ajustes › Computadora).", Toast.LENGTH_LONG).show() }; return }
         if (a == null && datos.isEmpty()) {
-            Registro.anotar(this, parte, "Soltado sin nada: JARVIS no es el asistente o Android no dio la pantalla")
-            main.post { Toast.makeText(this, "No pude tomar nada: elija a JARVIS como asistente del teléfono (Ajustes › Apps › Apps predeterminadas › Asistente digital).", Toast.LENGTH_LONG).show() }
-            refrescar("No pude tomar nada (¿JARVIS es el asistente del teléfono?)")
+            val esAsis = Agarre.esAsistente(this)
+            Registro.anotar(this, parte, "Soltado sin nada (JARVIS asistente: ${if (esAsis) "sí" else "no"})")
+            val aviso = if (esAsis) "Android no me dejó ver esa pantalla. Revise que «Usar texto de la pantalla» y «Usar captura de pantalla» estén activados en Asistente digital."
+                else "No pude tomar nada: elija a JARVIS como asistente del teléfono (Ajustes › Apps › Apps predeterminadas › Asistente digital)."
+            main.post { Toast.makeText(this, aviso, Toast.LENGTH_LONG).show() }
+            refrescar(if (esAsis) "Android no me dejó ver esa pantalla" else "No pude tomar nada (¿JARVIS es el asistente del teléfono?)")
             return
         }
         if (!Puente.encendido) Puente.encender(this)
