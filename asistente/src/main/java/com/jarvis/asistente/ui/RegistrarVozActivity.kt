@@ -52,6 +52,7 @@ class RegistrarVozActivity : Activity() {
     @Volatile private var problema = ""
     private lateinit var empezar: TextView
     private lateinit var probar: TextView
+    private lateinit var revisar: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,6 +76,8 @@ class RegistrarVozActivity : Activity() {
         col.addView(empezar, pz.lp(arriba = 14))
         probar = pz.botonBorde("Probar: decir «Jarvis»") { conPermiso { probarVoz() } }
         col.addView(probar, pz.lp(arriba = 8))
+        revisar = pz.botonBorde("Revisar solo las órdenes (3 frases)") { conPermiso { revisarOrdenes() } }
+        col.addView(revisar, pz.lp(arriba = 8))
         col.addView(pz.texto("Privacidad: el audio no se guarda ni se envía. Queda solo una huella numérica de su voz en este teléfono.\n\n" +
             "No es una cerradura: una grabación de su voz podría engañarlo, y con mucho ruido o resfriado puede no reconocerlo.", 13f, Tema.TEXTO_3), pz.lp(arriba = 16))
         val sv = ScrollView(this).apply { addView(col) }
@@ -106,6 +109,7 @@ class RegistrarVozActivity : Activity() {
         empezar.isEnabled = !ocupado; probar.isEnabled = !ocupado
         empezar.alpha = if (ocupado) 0.4f else 1f
         probar.alpha = if (ocupado || !VozDueno.registrada(this)) 0.4f else 1f
+        revisar.isEnabled = !ocupado; revisar.alpha = probar.alpha
     }
 
     private fun terminar(titulo: String, detalle: String) { ocupado = false; mostrar(titulo, detalle) }
@@ -148,7 +152,7 @@ class RegistrarVozActivity : Activity() {
                 mostrar("Un momento…", "Creando la huella de su voz")
                 VozDueno.registrar(this, tomas, largas)?.let { terminar("Hay que repetirlo", it); return@thread }
                 mostrar("Un momento, en silencio…", "Reviso si este teléfono deja reconocer la voz en cada orden")
-                runOnUiThread { probarTubo(largas, 0, detectadas) }
+                runOnUiThread { probarTubo(listOf(3, 1, 2, 0).map { frases[it] to largas[it] }, 0, detectadas) }
             } catch (e: Throwable) {
                 Registro.anotar(this, "Voz", "ERROR al registrar la voz: ${e.javaClass.simpleName}: ${e.message}")
                 terminar("No se pudo", e.message ?: e.javaClass.simpleName)
@@ -160,17 +164,50 @@ class RegistrarVozActivity : Activity() {
      * Le pasa al reconocedor una frase ya grabada, sin micrófono. Si la entiende, el teléfono acepta audio propio
      * y JARVIS podrá revisar también quién da cada orden.
      */
-    private fun probarTubo(largas: List<ShortArray>, i: Int, detectadas: Int) {
+    private fun probarTubo(largas: List<Pair<String, ShortArray>>, i: Int, detectadas: Int) {
         if (!visible) { VozDueno.setRevisaOrdenes(this, false); finalizar(false, detectadas); return }
+        val (pedida, audio) = largas[i]
         val o = Oido(this).also { oido = it }
-        o.escuchar(grabado = largas[i]) { texto, error, _ ->
+        o.escuchar(grabado = audio) { texto, error, _ ->
             val dichas = Interprete.normalizar(texto ?: "").split(" ").toSet()
-            val pedidas = Interprete.normalizar(frases[i]).split(" ").filter { it.length > 3 }
-            val ok = pedidas.count { it in dichas } * 2 >= pedidas.size
-            Registro.anotar(this, "Voz", "Audio propio en el reconocedor: ${if (ok) "funciona" else "no funciona (${if (texto == null) Oido.describir(error ?: 0) else "entendió otra cosa"})"}")
-            if (!ok && i == 0) { probarTubo(largas, 1, detectadas); return@escuchar }
+            val pedidas = Interprete.normalizar(pedida).split(" ").filter { it.length > 3 }.toSet()
+            // Se tocó todo en silencio: con dos palabras de la frase ya es claro que oyó la grabación. No se pide más
+            // porque el reconocedor escribe a su manera («pon», «7:30»).
+            val iguales = pedidas.count { it in dichas }
+            val ok = iguales >= 2
+            Registro.anotar(this, "Voz", "Audio propio en el reconocedor, prueba ${i + 1}: " +
+                if (texto == null) "sin texto (${Oido.describir(error ?: 0)})" else "$iguales de ${pedidas.size} palabras → ${if (ok) "funciona" else "no alcanza"}")
+            if (!ok && i + 1 < largas.size) {
+                // El reconocedor da error 11 si se reabre al instante.
+                consigna.postDelayed({ probarTubo(largas, i + 1, detectadas) }, 1500)
+                return@escuchar
+            }
             VozDueno.setRevisaOrdenes(this, ok)
             finalizar(ok, detectadas)
+        }
+    }
+
+    /** Repite solo la prueba de las órdenes, sin registrar la voz de nuevo. */
+    private fun revisarOrdenes() {
+        if (!VozDueno.registrada(this)) { terminar("Falta registrar su voz", "Toque «Empezar»."); return }
+        mostrar("Preparando…", "")
+        thread(name = "revisar-ordenes") {
+            try {
+                val largas = mutableListOf<Pair<String, ShortArray>>()
+                val pedidas = listOf(frases[3], frases[1], frases[2])
+                problema = ""
+                conMicrofono { mic ->
+                    pedidas.forEachIndexed { i, f ->
+                        mostrar("Diga: «$f»", "${i + 1} de ${pedidas.size}")
+                        largas += f to (mic.esperarFrase() ?: return@conMicrofono)
+                        mostrar("Bien", "")
+                        mic.descartar(400)
+                    }
+                }
+                if (largas.size < pedidas.size) { terminar("No lo oí", problema.ifEmpty { "Se canceló." }); return@thread }
+                mostrar("Un momento, en silencio…", "Reviso si este teléfono deja reconocer la voz en cada orden")
+                runOnUiThread { probarTubo(largas, 0, palabras.size) }
+            } catch (e: Throwable) { terminar("No se pudo", e.message ?: e.javaClass.simpleName) }
         }
     }
 
