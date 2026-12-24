@@ -56,7 +56,7 @@ object Habla {
             val raiz = File(ctx.filesDir, "saludos")
             raiz.listFiles()?.filter { it.name != voz }?.forEach { it.deleteRecursively() }
             val carpeta = File(raiz, voz).apply { mkdirs() }
-            todos.filter { it !in saludosListos }.forEach { t ->
+            todos.filterNot { saludosListos.containsKey(it) }.forEach { t ->
                 val archivo = File(carpeta, Integer.toHexString(t.hashCode()) + ".pcm")
                 saludosListos[t] = leerSaludo(archivo) ?: piper(ctx).generate(t, sid = 0, speed = 1.0f)
                     .let { aPcm(it.samples) to it.sampleRate }.also { guardarSaludo(archivo, it) }
