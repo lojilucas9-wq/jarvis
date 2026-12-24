@@ -124,7 +124,9 @@ object Interprete {
     }
 
     fun interpretar(texto: String): Orden {
-        val t = normalizar(texto)
+        // Con la tele o gente hablando, el reconocedor puede juntar ruido antes de la orden: si dijo «Jarvis»
+        // en el medio, vale lo que viene después («…bla bla jarvis subí el volumen de la tele»).
+        val t = normalizar(texto).let { n -> val i = n.lastIndexOf("jarvis "); if (i > 0) n.substring(i) else n }
         fun tiene(vararg p: String) = p.any { Regex("\\b$it\\b").containsMatchIn(t) }
 
         if (Regex("^(?:jarvis )?(?:activa|activar|prende|encende|inicia|empeza|abri)?(?: el| los)? ?(?:modo gestos?|gestos?(?: con la mano)?|modo iron man|control con la mano)$").containsMatchIn(t)

@@ -304,6 +304,16 @@ object Acciones {
 
     private fun volumen(ctx: Context, o: Orden.Volumen): String {
         val am = ctx.getSystemService(AudioManager::class.java)
+        // «Subí el volumen» sin decir «tele»: si el teléfono no está sonando y hace poco usó la tele, va a la tele.
+        if (!am.isMusicActive && Tele.usadaReciente(ctx) && Tele.hayEmisor(ctx)) {
+            com.jarvis.asistente.util.Registro.anotar(ctx, "Acción", "volumen sin «tele»: va al televisor (se usó hace poco y el teléfono no suena)")
+            return tele(ctx, when {
+                o.nivel == 0 -> Orden.Tele("silencio")
+                o.nivel != null -> Orden.Tele("vol_nivel", o.nivel.coerceIn(0, 60))
+                o.delta < 0 -> Orden.Tele("vol_menos", 3)
+                else -> Orden.Tele("vol_mas", 3)
+            })
+        }
         val s = AudioManager.STREAM_MUSIC
         val max = am.getStreamMaxVolume(s)
         val nuevo = when {
